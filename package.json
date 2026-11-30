@@ -12,12 +12,14 @@
     "reputation": "tsx --conditions=react-server scripts/post-reputation.ts",
     "self:demo": "tsx --conditions=react-server scripts/self-gate-demo.ts",
     "check:x402": "tsx --conditions=react-server scripts/check-x402-supported.ts",
-    "x402:buy": "tsx --conditions=react-server scripts/x402-buy-order.ts"
+    "x402:buy": "tsx --conditions=react-server scripts/x402-buy-order.ts",
+    "tester:submit": "tsx --conditions=react-server scripts/tester-submit.ts"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
     "@celo/attribution-tags": "^0.7.0",
     "@selfxyz/agent-sdk": "^0.3.1",
+    "@vercel/blob": "^2.9.0",
     "@x402/core": "^2.32.0",
     "@x402/evm": "^2.32.0",
     "@x402/extensions": "^2.32.0",

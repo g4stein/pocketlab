@@ -104,7 +104,8 @@ export const SubmissionSchema = z.object({
   runId: z.string(),
   caseId: z.string(),
   createdAt: IsoDate,
-  clipUrl: z.url(),
+  /** https URL (Vercel Blob) or a same-origin local upload path (/api/uploads/<id>). */
+  clipUrl: z.union([z.url({ protocol: /^https$/ }), z.string().regex(/^\/api\/uploads\/[a-f0-9]{32}$/)]),
   clipSha256: z.string().regex(/^[0-9a-f]{64}$/),
   clipDurationSec: z.number().positive().max(600),
   device: z.object({

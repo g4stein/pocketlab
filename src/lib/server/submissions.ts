@@ -1,0 +1,123 @@
+/**
+ * The signed submission manifest and how a verified submission is stored.
+ *
+ * The tester agent signs the manifest string with its Self Agent ID key. The
+ * manifest carries the clip's SHA-256, so the signature binds the exact video
+ * bytes without signing 25 MB of multipart body.
+ */
+import "server-only";
+
+import { z } from "zod";
+
+import type { VerifiedTester } from "@/lib/self-gate";
+import { newId, nowIso, PayoutTokenSchema, type Database, type Submission, type TestRun } from "@/lib/store";
+import { CLIP_MIMES, MAX_CLIP_BYTES } from "@/lib/video";
+
+const Address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "expected 0x-prefixed 20-byte address");
+
+const DeviceObject = z.object({
+  platform: z.enum(["ios", "android"]),
+  model: z.string().trim().max(100).optional(),
+  osVersion: z.string().trim().max(50).optional(),
+  browser: z.string().trim().max(100).optional(),
+});
+
+export const ManifestSchema = z
+  .object({
+    v: z.literal(1),
+    jobId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+    verdict: z.enum(["pass", "fail", "blocked"]),
+    failure: z.object({ atSec: z.number().nonnegative().max(600), label: z.string().trim().min(1).max(120) }).optional(),
+    durationSec: z.number().positive().max(600),
+    /** A device object, or a plain string such as "Pixel 7 · Android 15 · Chrome 131" (stored as the model). */
+    device: z.union([DeviceObject, z.string().trim().min(1).max(100)]),
+    platform: z.enum(["ios", "android"]).optional(),
+    payoutAddress: Address,
+    payoutToken: PayoutTokenSchema,
+    mimeType: z.enum(CLIP_MIMES as [string, ...string[]]),
+    clipBytes: z.number().int().positive().max(MAX_CLIP_BYTES),
+    clipSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    /** Only for the JSON path: the Vercel Blob URL returned by the client upload. */
+    clipUrl: z.url({ protocol: /^https$/ }).optional(),
+    notes: z.string().max(2000).optional(),
+  })
+  .strict()
+  .superRefine((m, ctx) => {
+    if (m.verdict !== "pass" && !m.failure) ctx.addIssue({ code: "custom", path: ["failure"], message: "fail/blocked verdicts need failure { atSec, label }" });
+    if (m.failure && m.failure.atSec > m.durationSec) ctx.addIssue({ code: "custom", path: ["failure", "atSec"], message: "failure.atSec is past the end of the clip" });
+  });
+export type Manifest = z.infer<typeof ManifestSchema>;
+
+export function parseManifest(raw: string): { ok: true; manifest: Manifest } | { ok: false; error: z.ZodError | null } {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: null };
+  }
+  const parsed = ManifestSchema.safeParse(value);
+  return parsed.success ? { ok: true, manifest: parsed.data } : { ok: false, error: parsed.error };
+}
+
+export type JobCheck = { ok: true; isRetest: boolean } | { ok: false; status: 404 | 409; message: string };
+
+/** The job must be an open case; whether it is a retest comes from the store, never from the client. */
+export function checkJob(db: Database, jobId: string): JobCheck {
+  const c = db.cases.find((x) => x.id === jobId);
+  if (!c) return { ok: false, status: 404, message: `Case ${jobId} not found` };
+  if (c.status !== "open" && c.status !== "claimed") return { ok: false, status: 409, message: `Case ${jobId} is ${c.status}, not open for submissions` };
+  return { ok: true, isRetest: Boolean(c.retestOfCaseId) };
+}
+
+/** Writes the run + submission for a gate-approved tester. Returns null if this human already submitted. */
+export function recordSubmission(db: Database, m: Manifest, tester: VerifiedTester, clipUrl: string): { run: TestRun; submission: Submission } | { conflict: string } {
+  const c = db.cases.find((x) => x.id === m.jobId);
+  if (!c) return { conflict: "Case disappeared" };
+  const kind: TestRun["kind"] = c.retestOfCaseId ? "retest" : "first_attempt";
+  const already = db.runs.find((r) => r.caseId === c.id && r.humanNullifier === tester.humanNullifier && r.status !== "rejected" && r.status !== "expired");
+  if (already && db.submissions.some((s) => s.runId === already.id)) return { conflict: "This human already submitted a recording for this case" };
+
+  const at = nowIso();
+  const beforeRunId = c.retestOfCaseId
+    ? db.runs
+        .filter((r) => r.caseId === c.retestOfCaseId && r.kind === "first_attempt")
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .at(-1)?.id
+    : undefined;
+
+  const run: TestRun = already ?? {
+    id: newId("run"),
+    caseId: c.id,
+    kind,
+    createdAt: at,
+    updatedAt: at,
+    testerAgentAddress: tester.agentAddress,
+    selfAgentId: tester.selfAgentId,
+    humanNullifier: tester.humanNullifier,
+    payoutToken: m.payoutToken,
+    payoutAddress: m.payoutAddress,
+    status: "submitted",
+    beforeRunId,
+  };
+  if (!already) db.runs.push(run);
+  else Object.assign(run, { status: "submitted", updatedAt: at, payoutToken: m.payoutToken, payoutAddress: m.payoutAddress });
+
+  const device = typeof m.device === "string" ? { platform: m.platform ?? (c.platform === "ios" ? "ios" : "android"), model: m.device } : m.device;
+  const submission: Submission = {
+    id: newId("sub"),
+    runId: run.id,
+    caseId: c.id,
+    createdAt: at,
+    clipUrl,
+    clipSha256: m.clipSha256,
+    clipDurationSec: m.durationSec,
+    device,
+    verdict: m.verdict,
+    failure: m.verdict === "pass" ? undefined : m.failure,
+    notes: m.notes,
+  };
+  db.submissions.push(submission);
+  c.status = "submitted";
+  c.updatedAt = at;
+  return { run, submission };
+}

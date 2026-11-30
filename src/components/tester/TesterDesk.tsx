@@ -12,8 +12,17 @@ import { postJson } from "@/lib/client/api";
 import { useCases } from "@/lib/client/use-cases";
 import { formatToken, isAddress, networkLabel, timecode, viewportLabel } from "@/lib/format";
 import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
+import { MAX_CLIP_BYTES } from "@/lib/video";
 
-const MAX_CLIP_BYTES = 200 * 1024 * 1024;
+async function sha256Hex(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Shell-quotes a value for the copyable tester:submit command. */
+const q = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+
+const MAX_CLIP_MB = MAX_CLIP_BYTES / 1024 / 1024;
 const PAYOUT_TOKENS: TokenSymbol[] = ["USDT", ...PAYOUT_LOCAL_TOKENS];
 const FIAT_NAME: Record<string, string> = {
   USD: "US dollar",
@@ -37,7 +46,7 @@ function Step({ n, title, children, aside }: { n: string; title: string; childre
 function SelfBadge({ preview }: { preview: boolean }) {
   return (
     <div className="grid gap-3 rounded-xl border border-line bg-bg p-4">
-      <Status tone={preview ? "warn" : "idle"}>{preview ? "Simulated identity · calibration" : "Not linked · Self check lands in Task 3"}</Status>
+      <Status tone={preview ? "warn" : "idle"}>{preview ? "Simulated identity · calibration" : "Signed by your tester agent · checked live on submit"}</Status>
       <dl className="grid grid-cols-3 gap-3">
         {[
           ["agentId", preview ? "Preview" : "—"],
@@ -54,7 +63,7 @@ function SelfBadge({ preview }: { preview: boolean }) {
   );
 }
 
-type Slip = { kind: "preview"; lines: [string, string][] } | { kind: "error"; error: ApiError };
+type Slip = { kind: "preview"; lines: [string, string][] } | { kind: "error"; error: ApiError; command?: string };
 
 export function TesterDesk() {
   const { cases, loading } = useCases();
@@ -63,7 +72,7 @@ export function TesterDesk() {
   const bounty = bounties.find((b) => b.id === selectedId) ?? CALIBRATION_PREVIEW;
   const isPreview = bounty.source === "preview";
 
-  const [clip, setClip] = useState<{ url: string; name: string; size: number } | null>(null);
+  const [clip, setClip] = useState<{ url: string; name: string; size: number; file: File } | null>(null);
   const [clipError, setClipError] = useState<string | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<"bug" | "pass">("bug");
@@ -95,12 +104,12 @@ export function TesterDesk() {
     }
     if (file.size > MAX_CLIP_BYTES) {
       setClip(null);
-      return setClipError("The clip is over 200 MB. Trim it to the task.");
+      return setClipError(`The clip is over ${MAX_CLIP_MB} MB. Trim it to the task.`);
     }
     setClipError(null);
     const url = URL.createObjectURL(file);
     urlRef.current = url;
-    setClip({ url, name: file.name, size: file.size });
+    setClip({ url, name: file.name, size: file.size, file });
   }
 
   async function pickToken(t: TokenSymbol) {
@@ -130,17 +139,38 @@ export function TesterDesk() {
       });
       return;
     }
+    if (!clip) return;
     setBusy(true);
-    const r = await postJson("/api/submissions", {
-      caseId: bounty.id,
+    const clipSha256 = await sha256Hex(clip.file);
+    const manifest = {
+      v: 1,
+      jobId: bounty.id,
       verdict: outcome === "pass" ? "pass" : "fail",
-      failure: outcome === "bug" ? { atSec: failAt, label: failLabel.trim() } : undefined,
-      payoutToken: token,
+      ...(outcome === "bug" ? { failure: { atSec: Math.round(failAt * 10) / 10, label: failLabel.trim() } } : {}),
+      durationSec: duration ?? 0,
+      device: navigator.userAgent.slice(0, 100),
+      platform: /iPhone|iPad/.test(navigator.userAgent) ? "ios" : "android",
       payoutAddress,
-      clipDurationSec: duration,
-    });
+      payoutToken: token,
+      mimeType: clip.file.type,
+      clipBytes: clip.size,
+      clipSha256,
+    };
+    // The browser holds no Self agent key, so this request is unsigned: the live gate answers 403 and logs it.
+    // The same manifest, signed by the tester agent, is what `npm run tester:submit` sends with the clip.
+    const r = await postJson("/api/submissions", manifest);
     setBusy(false);
-    setSlip(r.ok ? null : { kind: "error", error: r.error });
+    const command = [
+      "npm run tester:submit --",
+      `--job ${bounty.id}`,
+      `--clip ${q(clip.name)}`,
+      `--duration ${(duration ?? 0).toFixed(1)}`,
+      `--verdict ${manifest.verdict}`,
+      ...(outcome === "bug" ? [`--at ${failAt.toFixed(1)}`, `--label ${q(failLabel.trim())}`] : []),
+      `--payout ${payoutAddress}`,
+      `--currency ${token}`,
+    ].join(" ");
+    setSlip(r.ok ? null : { kind: "error", error: r.error, command });
   }
 
   return (
@@ -236,7 +266,7 @@ export function TesterDesk() {
                     <Upload size={20} />
                   </span>
                   <span className="text-[17px] font-medium">Tap to add a screen recording</span>
-                  <span className="text-[13px] text-ink-3">MP4 or WebM, up to 200 MB. It stays on this phone until you submit.</span>
+                  <span className="text-[13px] text-ink-3">MP4 or WebM, up to {MAX_CLIP_MB} MB. It stays on this phone; your tester agent uploads it.</span>
                 </>
               )}
             </label>
@@ -338,7 +368,7 @@ export function TesterDesk() {
 
           <div className="grid gap-3">
             <button type="button" onClick={submit} disabled={!canSubmit || busy} className="btn h-14! w-full text-[16px]!">
-              {busy ? "Submitting…" : isPreview ? "Submit · preview receipt" : "Submit and request payout"}
+              {busy ? "Submitting…" : isPreview ? "Submit · preview receipt" : "Submit recording"}
             </button>
             {!canSubmit && (
               <p className="text-center text-[13px] text-ink-3">
@@ -346,6 +376,15 @@ export function TesterDesk() {
               </p>
             )}
             {slip?.kind === "error" && <ApiNotice error={slip.error} />}
+            {slip?.kind === "error" && slip.command && (
+              <div className="grid gap-2 rounded-xl border border-line bg-bg p-4 text-[14px]">
+                <span className="label">Submit with your Self-verified tester agent</span>
+                <p className="text-ink-2">
+                  Uploads need a signature from your Self Agent ID key, which this page never holds. Run this where the key lives (.env.local), with the same clip:
+                </p>
+                <code className="block overflow-x-auto rounded-lg bg-bg-2 px-3 py-2 font-mono text-[12px] whitespace-pre">{slip.command}</code>
+              </div>
+            )}
             {slip?.kind === "preview" && (
               <div role="status" className="card swap p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
