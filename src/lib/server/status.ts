@@ -1,16 +1,18 @@
 /** Public system status. Never returns keys, secrets or server paths. */
 import "server-only";
 
-import type { AltanaSessionPublic, SystemStatus } from "@/lib/bench-model";
+import type { AltanaProofPublic, AltanaSessionPublic, SystemStatus } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, TOKENS, X402_ASSETS } from "@/lib/celo-config";
 import { isAddress } from "@/lib/format";
 import { toReceiptLine } from "@/lib/server/bench";
 import { readSybilLimit } from "@/lib/server/self-config";
 import { publicX402Settings } from "@/lib/server/x402-env";
-import type { AltanaSessionState, Database } from "@/lib/store";
+import { spentInPeriod } from "@/lib/server/spend";
+import type { AltanaProof, AltanaSessionState, Database } from "@/lib/store";
 
 const CONTRACT_LABELS: Record<string, string> = {
   [CONTRACTS.textileLimitOrderReactor.toLowerCase()]: "LimitOrderReactor",
+  [CONTRACTS.textileVaultOrderExecutor.toLowerCase()]: "VaultOrderExecutor",
   [CONTRACTS.permit2.toLowerCase()]: "Permit2",
   [CONTRACTS.erc8004IdentityRegistry.toLowerCase()]: "ERC-8004 Registry",
   [CONTRACTS.erc8004ReputationRegistry.toLowerCase()]: "ERC-8004 Reputation",
@@ -37,17 +39,31 @@ const envUint = (key: string) => {
   return v && /^\d+$/.test(v) ? v : null;
 };
 
-function spentTodayUsdt(db: Database, wallet: string, nowMs: number): string {
-  const d = new Date(nowMs);
-  const dayStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
-  const outgoing = new Set(["payout_transfer", "x402_payment_sent", "altana_execute", "buy_call"]);
-  let total = BigInt(0);
-  for (const r of db.receipts) {
-    if (!r.txHash || r.token !== "USDT" || !r.amount || !outgoing.has(r.kind)) continue;
-    if (r.from?.toLowerCase() !== wallet.toLowerCase() || r.createdAt < dayStart) continue;
-    total += BigInt(r.amount);
-  }
-  return total.toString();
+export function toProofPublic(p: AltanaProof): AltanaProofPublic {
+  return {
+    id: p.id,
+    createdAt: p.createdAt,
+    kind: p.kind,
+    code: p.code,
+    label: p.label,
+    altanaCode: p.altanaCode,
+    selector: p.selector,
+    revertName: p.revertName,
+    relayMessage: p.relayMessage,
+    token: p.token,
+    to: p.to,
+    attemptedAmount: p.attemptedAmount,
+    headroom: p.headroom,
+    source: p.source,
+  };
+}
+
+function latestProof(db: Database, s: AltanaSessionState, kinds: AltanaProof["kind"][]): AltanaProofPublic | null {
+  const p = db.altanaProofs
+    .filter((x) => x.sessionKeyId === s.keyId && kinds.includes(x.kind))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .at(-1);
+  return p ? toProofPublic(p) : null;
 }
 
 function toAltanaPublic(s: AltanaSessionState, db: Database, nowMs: number): AltanaSessionPublic {
@@ -67,9 +83,11 @@ function toAltanaPublic(s: AltanaSessionState, db: Database, nowMs: number): Alt
       limit: p.limit,
       period: p.period,
     })),
-    spentTodayUsdt: spentTodayUsdt(db, s.walletAddress, nowMs),
+    spentTodayUsdt: spentInPeriod(db, s.walletAddress, "USDT", s.permissions.spend[0]?.period ?? "day", nowMs).toString(),
     grantTxHash: s.grantTxHash ?? null,
     revokeTxHash: s.revokeTxHash ?? null,
+    overCapProof: latestProof(db, s, ["over_cap", "allowlist"]),
+    postRevokeProof: latestProof(db, s, ["post_revoke", "expired"]),
   };
 }
 

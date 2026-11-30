@@ -62,6 +62,8 @@ export interface BenchReceiptLine {
   rampUrl: string | null;
   /** True when this line is a LatAm payout slot that has no settled payout yet. */
   rampPending?: boolean;
+  /** Recipient (payouts) or counterparty contract, when known. */
+  to?: string | null;
   createdAt: string | null;
 }
 
@@ -100,6 +102,74 @@ export interface AltanaSessionPublic {
   spentTodayUsdt: string;
   grantTxHash: string | null;
   revokeTxHash: string | null;
+  /** Latest over-cap refusal (relay simulation, no tx). */
+  overCapProof: AltanaProofPublic | null;
+  /** Latest refusal after revoke or expiry (relay simulation, no tx). */
+  postRevokeProof: AltanaProofPublic | null;
+}
+
+/** Evidence that the session key was stopped. There is never a tx hash: the relay refused before broadcasting. */
+export interface AltanaProofPublic {
+  id: string;
+  createdAt: string;
+  kind: "over_cap" | "post_revoke" | "expired" | "allowlist";
+  code: AltanaRefusalCode;
+  /** Always "relay simulation refused · no tx sent". */
+  label: string;
+  altanaCode: string;
+  selector: string | null;
+  revertName: string | null;
+  relayMessage: string | null;
+  token: TokenSymbol;
+  to: string;
+  attemptedAmount: string;
+  headroom: string | null;
+  source: "server" | "local-script";
+}
+
+export type AltanaRefusalCode = "OVER_CAP_REVERT" | "ALLOWLIST_REVERT" | "SESSION_REVOKED" | "SESSION_EXPIRED" | "RELAY_ERROR";
+
+/** POST /api/altana/overcap (and its aliases). */
+export interface AltanaOverCapResponse {
+  ok: true;
+  /** "fresh": a new relay simulation ran now. "cached": the stored proof (simulations are rate limited). */
+  freshness: "fresh" | "cached";
+  proof: AltanaProofPublic;
+}
+
+/** POST /api/textile/quote: an indicative Textile FX RFQ v2 preview (no reservation, no taker). */
+export interface TextileQuoteResponse {
+  ok: true;
+  kind: "preview";
+  status: "preview" | "no_quote";
+  noQuoteReason: string | null;
+  retryAfterMs: number | null;
+  corridor: {
+    from: TokenSymbol;
+    to: TokenSymbol;
+    fromDisplay: string;
+    toDisplay: string;
+    fromDecimals: number;
+    toDecimals: number;
+    fiat: string;
+    chainId: number;
+    reactor: string;
+  };
+  /** Atomic units, base-10 strings. */
+  sellAmount: string;
+  buyAmount: string | null;
+  feeAmount: string | null;
+  takerPays: string | null;
+  /** Textile's RAY-scaled (1e27) rate string, as returned. */
+  rateRay: string | null;
+  /** Human rate: local units per 1 USD₮, from the quoted amounts. */
+  rate: string | null;
+  /** Previews carry no expiry; firm quotes live 60 s. This is when this preview should be refreshed. */
+  expiresAt: string;
+  /** Ripio ramp for LatAm corridors, built for the expected payout (address needed for a real link). */
+  ripioUrl: string | null;
+  source: "textile-rfq-v2-preview";
+  fetchedAt: string;
 }
 
 export interface SystemStatus {
@@ -146,6 +216,14 @@ export type ApiErrorCode =
   /** Self gate: another agent of the same human already took this job's first attempt. */
   | "SYBIL_SHARED_HUMAN_LIMIT_EXCEEDED"
   | "RATE_LIMITED"
+  /** Admin endpoints: missing or wrong `Authorization: Bearer POCKETLAB_ADMIN_TOKEN`. */
+  | "UNAUTHORIZED"
+  /** An upstream service (Textile FX, Altana relay) did not answer or answered off-schema. */
+  | "UPSTREAM_ERROR"
+  /** A submitted tx hash failed RPC validation (reverted, wrong sender, untagged, wrong transfer). */
+  | "TX_INVALID"
+  /** Altana session key stopped: over cap, off allowlist, revoked or expired. */
+  | AltanaRefusalCode
   /** x402: payment missing, invalid or settlement failed. */
   | "PAYMENT_REQUIRED"
   | "PAYMENT_FAILED";
@@ -165,6 +243,8 @@ export interface ApiError {
   payment?: X402Terms;
   /** CONFIG_REQUIRED: names of the missing env vars (never their values). */
   missing?: string[];
+  /** Altana refusals: the stored relay-simulation evidence. */
+  proof?: AltanaProofPublic;
 }
 
 export interface X402Terms {

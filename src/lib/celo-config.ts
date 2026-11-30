@@ -88,6 +88,12 @@ export const CONTRACTS = {
   selfAgentRegistry: a("0xaC3DF9ABf80d0F5c020C06B04Cced27763355944"),
   /** Textile FX LimitOrderReactor. Sources: Loops House track page, fx-docs.textilecredit.com. */
   textileLimitOrderReactor: a("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3"),
+  /**
+   * Textile FX VaultOrderExecutor: the quote's `spender` (and swap target) when an RFQ fills
+   * from an Operator Vault. Source: fx-docs.textilecredit.com address book + custody allowlist
+   * section ("On ... Celo ... also allowlist the VaultOrderExecutor"). Code checked on 42220, 2026-11-30.
+   */
+  textileVaultOrderExecutor: a("0x01b006d5c687bde182aa36F542f1f014144742e2"),
   /** Altana KeyStore (session-key registry). Sources: @altananetwork/sdk CELO.keyStore, docs.altana.network (Sourcify-verified). */
   altanaKeyStore: a("0x83b30935f36d6ccf9B1ec3b5E47F2866b97cd27c"),
   /** Altana KeyStoreController. Source: @altananetwork/sdk CELO.keyStoreController, docs.altana.network. */
