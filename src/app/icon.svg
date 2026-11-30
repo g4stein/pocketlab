@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-labelledby="t">
+  <title id="t">PocketLab</title>
+  <rect width="64" height="64" rx="6" fill="#F7F5F0"/>
+  <rect x="6.5" y="6.5" width="51" height="51" rx="3" fill="none" stroke="#1C1814" stroke-width="3"/>
+  <path d="M6.5 20h4M6.5 44h4M53.5 20h4M53.5 44h4M20 6.5v4M44 6.5v4M20 53.5v4M44 53.5v4" stroke="#1C1814" stroke-width="2"/>
+  <circle cx="32" cy="32" r="12" fill="none" stroke="#1C1814" stroke-width="3"/>
+  <path d="M32 14v10M32 40v10M14 32h10M40 32h10" stroke="#1C1814" stroke-width="3" stroke-linecap="square"/>
+  <rect x="29" y="29" width="6" height="6" fill="#1DAF9C"/>
+</svg>

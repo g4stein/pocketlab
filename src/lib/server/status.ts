@@ -1,0 +1,110 @@
+/** Public system status. Never returns keys, secrets or server paths. */
+import "server-only";
+
+import type { AltanaSessionPublic, SystemStatus } from "@/lib/bench-model";
+import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, TOKENS } from "@/lib/celo-config";
+import { isAddress } from "@/lib/format";
+import { toReceiptLine } from "@/lib/server/bench";
+import type { AltanaSessionState, Database } from "@/lib/store";
+
+const CONTRACT_LABELS: Record<string, string> = {
+  [CONTRACTS.textileLimitOrderReactor.toLowerCase()]: "LimitOrderReactor",
+  [CONTRACTS.permit2.toLowerCase()]: "Permit2",
+  [CONTRACTS.erc8004IdentityRegistry.toLowerCase()]: "ERC-8004 Registry",
+  [CONTRACTS.erc8004ReputationRegistry.toLowerCase()]: "ERC-8004 Reputation",
+  [CONTRACTS.selfAgentRegistry.toLowerCase()]: "Self Registry",
+  [CONTRACTS.altanaKeyStore.toLowerCase()]: "Altana KeyStore",
+  ...Object.fromEntries(Object.values(TOKENS).map((t) => [t.address.toLowerCase(), t.displaySymbol])),
+};
+
+export function labelFor(address: string | undefined): string {
+  if (!address) return "ANY";
+  return CONTRACT_LABELS[address.toLowerCase()] ?? `${address.slice(0, 6)}…${address.slice(-4)}`;
+}
+
+const env = (key: string) => {
+  const v = process.env[key]?.trim();
+  return v ? v : null;
+};
+const envAddress = (key: string) => {
+  const v = env(key);
+  return v && isAddress(v) ? v : null;
+};
+const envUint = (key: string) => {
+  const v = env(key);
+  return v && /^\d+$/.test(v) ? v : null;
+};
+
+function spentTodayUsdt(db: Database, wallet: string, nowMs: number): string {
+  const d = new Date(nowMs);
+  const dayStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+  const outgoing = new Set(["payout_transfer", "x402_payment_sent", "altana_execute", "buy_call"]);
+  let total = BigInt(0);
+  for (const r of db.receipts) {
+    if (!r.txHash || r.token !== "USDT" || !r.amount || !outgoing.has(r.kind)) continue;
+    if (r.from?.toLowerCase() !== wallet.toLowerCase() || r.createdAt < dayStart) continue;
+    total += BigInt(r.amount);
+  }
+  return total.toString();
+}
+
+function toAltanaPublic(s: AltanaSessionState, db: Database, nowMs: number): AltanaSessionPublic {
+  const expired = s.status === "active" && s.expiry * 1000 <= nowMs;
+  return {
+    status: expired ? "expired" : s.status,
+    walletAddress: s.walletAddress,
+    keyId: s.keyId,
+    expiry: s.expiry,
+    allowlist: s.permissions.calls.map((c) => ({
+      address: c.to ?? "",
+      label: c.to ? labelFor(c.to) : `SIG ${c.signature ?? "*"}`,
+    })),
+    spendCaps: s.permissions.spend.map((p) => ({
+      token: p.token ?? "",
+      tokenLabel: labelFor(p.token),
+      limit: p.limit,
+      period: p.period,
+    })),
+    spentTodayUsdt: spentTodayUsdt(db, s.walletAddress, nowMs),
+    grantTxHash: s.grantTxHash ?? null,
+    revokeTxHash: s.revokeTxHash ?? null,
+  };
+}
+
+/** Until x402 lands (Task 3), unfunded cases are accepted only in dev or with an explicit flag. */
+export function unpaidCasesAllowed(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.POCKETLAB_ALLOW_UNPAID_CASES === "1";
+}
+
+export function buildSystemStatus(db: Database, nowMs: number): SystemStatus {
+  const agentWallet = envAddress("AGENT_WALLET_ADDRESS");
+  const session = [...db.altanaSessions].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1);
+  const sybilRaw = Number.parseInt(env("SELF_MAX_AGENTS_PER_HUMAN") ?? "5", 10);
+  const settled = [...db.receipts].filter((r) => r.txHash).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const swap = settled.filter((r) => r.kind === "textile_swap").at(-1);
+  const payout = settled
+    .filter((r) => r.kind === "payout_transfer" && r.to && r.to.toLowerCase() !== agentWallet?.toLowerCase())
+    .at(-1);
+
+  return {
+    chainId: CELO_CHAIN_ID,
+    attributionTag: CELO_ATTRIBUTION_TAG,
+    agentWallet,
+    payTo: envAddress("PAYTO_ADDRESS") ?? agentWallet,
+    erc8004AgentId: envUint("ERC8004_AGENT_ID"),
+    selfAgentId: envUint("SELF_AGENT_ID"),
+    sybilLimit: Number.isFinite(sybilRaw) && sybilRaw >= 1 ? sybilRaw : 5,
+    selfNetwork: env("SELF_NETWORK") ?? "mainnet",
+    orderMode: unpaidCasesAllowed() ? "unpaid-dev" : "x402-required",
+    altana: session ? toAltanaPublic(session, db, nowMs) : null,
+    counts: {
+      cases: db.cases.length,
+      runs: db.runs.length,
+      receipts: db.receipts.length,
+      sybilChecks: db.sybilLog.length,
+    },
+    latestTextileSwap: swap ? toReceiptLine(swap) : null,
+    latestExternalPayout: payout ? toReceiptLine(payout) : null,
+    generatedAt: new Date(nowMs).toISOString(),
+  };
+}

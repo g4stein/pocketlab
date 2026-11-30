@@ -37,6 +37,13 @@ const UintString = z.string().regex(/^\d+$/, "expected base-10 unsigned integer 
 const IsoDate = z.iso.datetime();
 const TokenSymbol = z.enum(["USDT", "cNGN", "IDRX", "wARS", "wBRL", "wMXN", "wCOP"]);
 
+export const TargetDeviceSchema = z.object({
+  /** CSS viewport, `<width>x<height>`. */
+  viewport: z.string().regex(/^\d{3,4}x\d{3,4}$/, "expected <width>x<height>, e.g. 360x800"),
+  network: z.enum(["2g", "3g", "4g", "5g", "wifi"]),
+});
+export type TargetDevice = z.infer<typeof TargetDeviceSchema>;
+
 /* -------------------------------------------------------------------------- */
 /* Models                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -49,10 +56,14 @@ export const QACaseSchema = z.object({
   /** Developer agent wallet that paid over x402. */
   requesterAgentAddress: Address,
   requesterErc8004AgentId: UintString.optional(),
+  /** Named developer or team shown on the bench, e.g. "Ama Owusu · Mercado Nine". */
+  requesterName: z.string().min(1).max(80).optional(),
   releaseUrl: z.url(),
   /** The single user task the tester performs, e.g. "Sign up and add an item to cart". */
   task: z.string().min(1).max(500),
   platform: z.enum(["ios", "android", "any"]).default("any"),
+  /** Device profile the tester must match, e.g. { viewport: "360x800", network: "3g" }. */
+  targetDevice: TargetDeviceSchema.optional(),
   /** Reward to the tester, in USD₮ atomic units (6 decimals). */
   rewardUsdt: UintString,
   status: z.enum(["open", "claimed", "submitted", "accepted", "paid", "cancelled"]),
@@ -101,6 +112,13 @@ export const SubmissionSchema = z.object({
     browser: z.string().max(100).optional(),
   }),
   verdict: z.enum(["pass", "fail", "blocked"]),
+  /** Where in the clip the task broke. Required by the UI for fail/blocked verdicts. */
+  failure: z
+    .object({
+      atSec: z.number().nonnegative().max(600),
+      label: z.string().min(1).max(120),
+    })
+    .optional(),
   notes: z.string().max(2000).optional(),
 });
 export type Submission = z.infer<typeof SubmissionSchema>;
