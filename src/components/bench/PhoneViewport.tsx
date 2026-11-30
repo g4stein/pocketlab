@@ -113,6 +113,14 @@ export function PhoneViewport({
       : null;
   const reached = Boolean(marker && local >= marker.atSec);
   const color = tone === "fail" ? "var(--b-fail)" : "var(--b-accent)";
+  /*
+   * The master clock can run past a shorter clip (e.g. "Jump to failure" at 00:08.4
+   * on a 00:07.2 retest). Showing the clamped 00:07.2 above "Pass · 00:06.1" reads
+   * as a mismatch, so once this clip has ended we show "<marker> / <clip length>".
+   */
+  const pastEnd = Boolean(run) && duration > 0 && t > duration + 0.05;
+  const clockText = pastEnd && marker ? `${timecode(marker.atSec)} / ${timecode(duration)}` : timecode(local);
+  const clockColor = pastEnd && marker ? color : playing ? "var(--b-warn)" : "var(--band-ink)";
 
   return (
     <section aria-label={`${runLabel} · ${role}`} className="min-w-0">
@@ -122,8 +130,20 @@ export function PhoneViewport({
             <span aria-hidden className="dot" style={{ color }} />
             {runLabel}
           </div>
-          <div className="shrink-0 font-mono text-[13px] tabular-nums sm:text-[14px]" style={{ color: playing ? "var(--b-warn)" : "var(--band-ink)" }}>
-            {timecode(local)}
+          <div
+            className="shrink-0 font-mono text-[13px] whitespace-nowrap tabular-nums sm:text-[14px]"
+            style={{ color: clockColor }}
+            title={pastEnd ? `Clip ended at ${timecode(duration)}; master clock at ${timecode(t)}` : undefined}
+          >
+            {pastEnd && marker ? (
+              <>
+                {/* Phones: the two-column rig is too narrow for both values. */}
+                <span className="sm:hidden">{timecode(marker.atSec)}</span>
+                <span className="hidden sm:inline">{clockText}</span>
+              </>
+            ) : (
+              clockText
+            )}
           </div>
         </div>
         <div className="mt-1 font-mono text-[12px] leading-snug text-band-ink-2" style={{ color: reached ? color : undefined }}>
