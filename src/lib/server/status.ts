@@ -5,6 +5,7 @@ import type { AltanaSessionPublic, SystemStatus } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, TOKENS } from "@/lib/celo-config";
 import { isAddress } from "@/lib/format";
 import { toReceiptLine } from "@/lib/server/bench";
+import { readSybilLimit } from "@/lib/server/self-config";
 import type { AltanaSessionState, Database } from "@/lib/store";
 
 const CONTRACT_LABELS: Record<string, string> = {
@@ -79,7 +80,7 @@ export function unpaidCasesAllowed(): boolean {
 export function buildSystemStatus(db: Database, nowMs: number): SystemStatus {
   const agentWallet = envAddress("AGENT_WALLET_ADDRESS");
   const session = [...db.altanaSessions].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1);
-  const sybilRaw = Number.parseInt(env("SELF_MAX_AGENTS_PER_HUMAN") ?? "5", 10);
+  const sybil = readSybilLimit();
   const settled = [...db.receipts].filter((r) => r.txHash).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const swap = settled.filter((r) => r.kind === "textile_swap").at(-1);
   const payout = settled
@@ -93,8 +94,10 @@ export function buildSystemStatus(db: Database, nowMs: number): SystemStatus {
     payTo: envAddress("PAYTO_ADDRESS") ?? agentWallet,
     erc8004AgentId: envUint("ERC8004_AGENT_ID"),
     selfAgentId: envUint("SELF_AGENT_ID"),
-    sybilLimit: Number.isFinite(sybilRaw) && sybilRaw >= 1 ? sybilRaw : 5,
-    selfNetwork: env("SELF_NETWORK") ?? "mainnet",
+    // An invalid env value is reported as 0 so the UI shows the gate as misconfigured (the gate itself refuses to run).
+    sybilLimit: sybil.ok ? sybil.value : 0,
+    // The gate always verifies against the mainnet registry.
+    selfNetwork: "mainnet",
     orderMode: unpaidCasesAllowed() ? "unpaid-dev" : "x402-required",
     altana: session ? toAltanaPublic(session, db, nowMs) : null,
     counts: {

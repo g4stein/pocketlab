@@ -173,6 +173,7 @@ export function JudgeVerifier() {
     `curl -s ${origin}/api/cases`,
     `curl -s -X POST ${origin}/api/verify-tag -H 'content-type: application/json' -d '{"hash":"0x<celo-tx-hash>"}'`,
     `curl -s -X POST ${origin}/api/self/test-gate`,
+    `curl -s ${origin}/api/self/test-gate`,
     ...(s?.selfAgentId ? [`curl -s ${selfAgentInfoUrl(s.selfAgentId)}`] : []),
   ];
 

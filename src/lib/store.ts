@@ -163,22 +163,52 @@ export const SybilCheckLogSchema = z.object({
   at: IsoDate,
   agentAddress: Address.optional(),
   selfAgentId: UintString.optional(),
+  /** Legacy field. New entries store only `nullifierPrefix`; the full value lives in JobClaim/TestRun. */
   humanNullifier: UintString.optional(),
+  /** First 10 digits of the human nullifier, for display. */
+  nullifierPrefix: z.string().max(16).optional(),
   agentCountForHuman: UintString.optional(),
   caseId: z.string().optional(),
+  /** Job (case id or demo job) the agent asked for. */
+  jobId: z.string().optional(),
+  isRetest: z.boolean().optional(),
+  /** For a shared-human rejection: the agent that already holds the slot. */
+  priorAgentAddress: Address.optional(),
+  priorSelfAgentId: UintString.optional(),
+  httpStatus: z.number().int().optional(),
   decision: z.enum([
     "allowed",
     "rejected_invalid_signature",
     "rejected_not_verified",
     "rejected_proof_expired",
+    /** Shared per-human limit: another agent of the same nullifier took this job's first attempt. */
     "rejected_first_attempt_already_rewarded",
     "rejected_rate_limited",
+    "rejected_agent_limit",
+    "rejected_not_retest_tester",
+    /** Registry read failed; nothing was allowed. */
+    "error_rpc",
   ]),
   reason: z.string().optional(),
   /** `file:line` of the gate that made the decision. */
   codeRef: z.string(),
 });
 export type SybilCheckLog = z.infer<typeof SybilCheckLogSchema>;
+
+/**
+ * A human's hold on a job: written by the Self gate in the same store update
+ * that checks it, so two agents of one human cannot both take a first attempt.
+ */
+export const JobClaimSchema = z.object({
+  id: z.string(),
+  createdAt: IsoDate,
+  jobId: z.string(),
+  kind: z.enum(["first_attempt", "retest"]),
+  humanNullifier: UintString,
+  agentAddress: Address,
+  selfAgentId: UintString,
+});
+export type JobClaim = z.infer<typeof JobClaimSchema>;
 
 /** Public view of the agent's Altana session key. The session signer key stays in env/secret store. */
 export const AltanaSessionStateSchema = z.object({
@@ -217,10 +247,12 @@ export const DatabaseSchema = z.object({
   receipts: z.array(ReceiptEventSchema),
   sybilLog: z.array(SybilCheckLogSchema),
   altanaSessions: z.array(AltanaSessionStateSchema),
+  /** Added in Task 3; defaults keep older JSON files readable. */
+  jobClaims: z.array(JobClaimSchema).default([]),
 });
 export type Database = z.infer<typeof DatabaseSchema>;
 
-const emptyDatabase = (): Database => ({
+export const emptyDatabase = (): Database => ({
   version: 1,
   cases: [],
   runs: [],
@@ -228,6 +260,7 @@ const emptyDatabase = (): Database => ({
   receipts: [],
   sybilLog: [],
   altanaSessions: [],
+  jobClaims: [],
 });
 
 /* -------------------------------------------------------------------------- */

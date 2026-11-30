@@ -1,14 +1,17 @@
 "use client";
 
 import { ArrowUpRight } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { ApiNotice } from "@/components/ui";
-import type { ApiError } from "@/lib/bench-model";
-import { postJson } from "@/lib/client/api";
+import type { ApiError, GateLogResponse, SybilLogPublic } from "@/lib/bench-model";
+import { callApi, postJson } from "@/lib/client/api";
+import { truncateMiddle } from "@/lib/format";
 import { repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
 
-const LANES = [
+type LaneId = "a" | "bot" | "b";
+
+const LANES: { id: LaneId; chip: string; code: string; decision: string; proof: string; nullifier: string; tone: "pass" | "fail" }[] = [
   {
     id: "a",
     chip: "Verified agent A",
@@ -16,7 +19,7 @@ const LANES = [
     decision: "PASS · SLOT 1/1",
     proof: "Self human proof",
     nullifier: "N1 · first attempt",
-    tone: "pass" as const,
+    tone: "pass",
   },
   {
     id: "bot",
@@ -25,7 +28,7 @@ const LANES = [
     decision: "403 REFUSED · NO HUMAN PROOF",
     proof: "None",
     nullifier: "—",
-    tone: "fail" as const,
+    tone: "fail",
   },
   {
     id: "b",
@@ -34,24 +37,62 @@ const LANES = [
     decision: "429 BLOCKED · SHARED LIMIT",
     proof: "Self human proof",
     nullifier: "N1 · shared with agent A",
-    tone: "fail" as const,
+    tone: "fail",
   },
 ];
 
+/** Latest live log entry that belongs to a lane (by HTTP status). */
+function laneEntry(entries: SybilLogPublic[], lane: LaneId): SybilLogPublic | undefined {
+  const status = lane === "a" ? 200 : lane === "bot" ? 403 : 429;
+  return entries.find((e) => e.httpStatus === status && (lane !== "b" || e.decision === "rejected_first_attempt_already_rewarded"));
+}
+
+const hhmmss = (iso: string) => iso.slice(11, 19);
+
 export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybilLimit: number }) {
-  const [laneId, setLaneId] = useState("b");
+  const [laneId, setLaneId] = useState<LaneId>("b");
   const [swapKey, setSwapKey] = useState(0);
   const [notice, setNotice] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [entries, setEntries] = useState<SybilLogPublic[]>([]);
+  const [logError, setLogError] = useState<string | null>(null);
   const lane = LANES.find((l) => l.id === laneId) ?? LANES[0];
   const isPreview = mode === "preview";
+  const live = isPreview ? undefined : laneEntry(entries, lane.id);
 
-  async function run() {
+  const loadLog = useCallback(async () => {
+    const r = await callApi<GateLogResponse>("/api/self/test-gate");
+    if (r.ok) {
+      setEntries(r.data.entries);
+      setLogError(null);
+    } else setLogError(r.error.message);
+  }, []);
+
+  useEffect(() => {
+    if (isPreview) return;
+    let alive = true;
+    callApi<GateLogResponse>("/api/self/test-gate").then((r) => {
+      if (!alive) return;
+      if (r.ok) setEntries(r.data.entries);
+      else setLogError(r.error.message);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isPreview]);
+
+  /** The browser holds no Self agent key, so this is always the unsigned (bot) lane: a real 403 from the live gate. */
+  async function runUnsigned() {
     setBusy(true);
     const r = await postJson("/api/self/test-gate");
     setBusy(false);
     setNotice(r.ok ? null : r.error);
+    setLaneId("bot");
+    setSwapKey((k) => k + 1);
+    await loadLog();
   }
+
+  const decisionColor = (tone: "pass" | "fail") => (tone === "pass" ? "var(--accent-ink)" : "var(--fail)");
 
   return (
     <div className="chat">
@@ -60,7 +101,7 @@ export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybi
         <span aria-hidden>/</span>
         <span className="font-mono text-[13px]">POST /api/self/test-gate</span>
         <span aria-hidden>/</span>
-        <span>sybilLimit {sybilLimit}</span>
+        <span>Sybil limit {sybilLimit || "misconfigured"}</span>
       </div>
       <p className="chat-q">Three agents ask for the same first-attempt bounty. Which one gets paid?</p>
       <div className="chat-a">
@@ -92,21 +133,36 @@ export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybi
             ))}
           </div>
           <div key={swapKey} className={`src-card ${swapKey ? "swap" : ""}`} aria-live="polite">
-            <p className="src-path" style={{ color: isPreview ? (lane.tone === "pass" ? "var(--accent-ink)" : "var(--fail)") : undefined }}>
-              {isPreview ? lane.decision : `Expect ${lane.code} · not run`}
+            <p className="src-path" style={{ color: isPreview || live ? decisionColor(lane.tone) : undefined }}>
+              {isPreview ? lane.decision : live ? `${live.httpStatus} · ${live.decision.replace(/_/g, " ").toUpperCase()}` : `Expect ${lane.code} · not run yet`}
             </p>
             <dl>
               <dt>Human proof</dt>
-              <dd>{lane.proof}</dd>
+              <dd>{live ? (live.httpStatus === 403 && live.decision === "rejected_invalid_signature" ? "None presented" : "Self registry, mainnet") : lane.proof}</dd>
+              <dt>Agent</dt>
+              <dd>{live?.selfAgentId ? `#${live.selfAgentId}${live.agentAddress ? ` · ${truncateMiddle(live.agentAddress, 6, 4)}` : ""}` : isPreview ? "Simulated" : "—"}</dd>
               <dt>Nullifier</dt>
-              <dd>{lane.nullifier}</dd>
+              <dd>
+                {live?.nullifierPrefix
+                  ? `${live.nullifierPrefix}${live.priorSelfAgentId ? ` · shared with #${live.priorSelfAgentId}` : ""}`
+                  : isPreview
+                    ? lane.nullifier
+                    : "—"}
+              </dd>
               <dt>Source</dt>
-              <dd>{isPreview ? "Simulated · calibration" : "No live decision yet"}</dd>
+              <dd>{isPreview ? "Simulated · calibration" : live ? `Live gate log · ${hhmmss(live.at)} UTC` : "No live decision for this lane yet"}</dd>
             </dl>
+            {live?.reason && <p className="mt-2 text-[13px] text-ink-2">{live.reason}</p>}
           </div>
+          {!isPreview && (
+            <p className="mt-2 text-[13px] text-ink-3">
+              Lanes A and B are signed by two Self-registered agents of one person (<span className="font-mono">npm run self:demo</span>). This button has no agent key, so it
+              sends the unsigned bot request.
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-            <button type="button" className="btn btn-sm" onClick={run} disabled={busy}>
-              {busy ? "Checking…" : "Run live gate check"}
+            <button type="button" className="btn btn-sm" onClick={runUnsigned} disabled={busy || isPreview}>
+              {busy ? "Checking…" : "Send unsigned request"}
             </button>
             <a href={repoBlobUrl(SELF_GATE_REF)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-[12px] text-ink-2 underline decoration-line-2 underline-offset-3 hover:text-ink">
               {SELF_GATE_REF.path}:{SELF_GATE_REF.line}
@@ -115,6 +171,25 @@ export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybi
             </a>
           </div>
           {notice && <ApiNotice error={notice} />}
+          {!isPreview && (entries.length > 0 || logError) && (
+            <div className="mt-3 grid gap-1">
+              <p className="label">Live gate log {logError ? `· ${logError}` : `· last ${entries.length}`}</p>
+              <ul className="grid max-h-56 gap-1 overflow-y-auto font-mono text-[12px]">
+                {entries.slice(0, 8).map((e) => (
+                  <li key={e.id} className="grid grid-cols-[56px_40px_minmax(0,1fr)] gap-2 border-t border-line pt-1">
+                    <span className="text-ink-3">{hhmmss(e.at)}</span>
+                    <span style={{ color: e.httpStatus === 200 ? "var(--accent-ink)" : "var(--fail)" }}>{e.httpStatus}</span>
+                    <span className="truncate" title={e.reason ?? undefined}>
+                      {e.decision}
+                      {e.selfAgentId ? ` · #${e.selfAgentId}` : ""}
+                      {e.priorSelfAgentId ? ` (slot held by #${e.priorSelfAgentId})` : ""}
+                      {e.jobId ? ` · ${e.jobId}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </div>
     </div>
