@@ -1,8 +1,16 @@
 /**
  * PocketLab data models and persistence.
  *
- * Storage drivers (env `POCKETLAB_STORE_DRIVER`):
- *   - "file" (default): one JSON document.
+ * Storage drivers (env `POCKETLAB_STORE_DRIVER`; default "blob" when
+ * `POCKETLAB_STATE_BLOB_TOKEN` is set, otherwise "file"):
+ *   - "blob": one JSON document in a PRIVATE Vercel Blob store
+ *       (`state/pocketlab.json`, token `POCKETLAB_STATE_BLOB_TOKEN`). Durable across
+ *       cold starts and shared by every serverless instance. Reads bypass the CDN
+ *       (`useCache: false`); writes are conditional on the ETag read (`ifMatch`),
+ *       and `Store.update` re-runs the change on a conflict (up to 3 retries).
+ *       This is deliberately NOT the public clip store (`BLOB_READ_WRITE_TOKEN`):
+ *       the document holds full Self human nullifiers.
+ *   - "file": one JSON document.
  *       Local:   <cwd>/.data/pocketlab.json
  *       Vercel:  <os.tmpdir()>/pocketlab/pocketlab.json  (the deploy FS is read-only;
  *                /tmp is writable but ephemeral and per-instance; fine for demos, not durable)
@@ -11,6 +19,9 @@
  *
  * If a file write fails with EROFS/EACCES/EPERM, the store logs once and keeps
  * serving from memory instead of crashing the request.
+ *
+ * Every read also merges the committed, read-only `data/verified-mainnet.json`
+ * ledger (empty by default; see `mergeVerifiedLedger`).
  *
  * bigint values (token amounts, agent ids, nullifiers) are stored as base-10
  * strings so JSON round-trips without loss.
@@ -24,6 +35,8 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+
+import verifiedMainnetLedger from "../../data/verified-mainnet.json";
 
 /* -------------------------------------------------------------------------- */
 /* Primitives                                                                  */
@@ -244,6 +257,39 @@ export const AltanaSessionStateSchema = z.object({
 });
 export type AltanaSessionState = z.infer<typeof AltanaSessionStateSchema>;
 
+/** Label every relay-simulation proof carries in the UI and API. */
+export const RELAY_SIMULATION_LABEL = "relay simulation refused · no tx sent";
+
+/**
+ * Evidence that the Altana session key was stopped: an over-cap payment, a
+ * payment after revoke, after expiry, or to a contract off the allowlist.
+ * The Altana relay simulates every intent and refuses these before anything
+ * is broadcast, so there is never a tx hash here, only the refusal.
+ */
+export const AltanaProofSchema = z.object({
+  id: z.string(),
+  createdAt: IsoDate,
+  kind: z.enum(["over_cap", "post_revoke", "expired", "allowlist"]),
+  code: z.enum(["OVER_CAP_REVERT", "ALLOWLIST_REVERT", "SESSION_REVOKED", "SESSION_EXPIRED", "RELAY_ERROR"]),
+  label: z.literal(RELAY_SIMULATION_LABEL),
+  /** AltanaError.code from @altananetwork/sdk (e.g. spend_limit_exceeded). */
+  altanaCode: z.string().max(64),
+  /** 4-byte revert selector found in the relay's answer (e.g. 0x9054c912 ExceededSpendLimit). */
+  selector: z.string().regex(/^0x[0-9a-f]{8}$/).nullable(),
+  /** Revert name found in the relay's answer (e.g. ExceededSpendLimit, KeyDoesNotExist). */
+  revertName: z.string().max(64).nullable(),
+  relayMessage: z.string().max(1000).nullable(),
+  walletAddress: Address,
+  sessionKeyId: Hex.optional(),
+  token: TokenSymbol,
+  to: Address,
+  attemptedAmount: UintString,
+  /** Cap minus spent in the current period, when known. */
+  headroom: UintString.nullable(),
+  source: z.enum(["server", "local-script"]),
+});
+export type AltanaProof = z.infer<typeof AltanaProofSchema>;
+
 export const DatabaseSchema = z.object({
   version: z.literal(1),
   cases: z.array(QACaseSchema),
@@ -254,6 +300,8 @@ export const DatabaseSchema = z.object({
   altanaSessions: z.array(AltanaSessionStateSchema),
   /** Added in Task 3; defaults keep older JSON files readable. */
   jobClaims: z.array(JobClaimSchema).default([]),
+  /** Added in Task 4. */
+  altanaProofs: z.array(AltanaProofSchema).default([]),
 });
 export type Database = z.infer<typeof DatabaseSchema>;
 
@@ -266,7 +314,46 @@ export const emptyDatabase = (): Database => ({
   sybilLog: [],
   altanaSessions: [],
   jobClaims: [],
+  altanaProofs: [],
 });
+
+/* -------------------------------------------------------------------------- */
+/* Committed verified-mainnet ledger                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `data/verified-mainnet.json`: an optional, read-only, committed ledger of
+ * verified mainnet state. Empty by default. Only real, RPC-verified entries
+ * belong here (the admin sync endpoint applies the same checks).
+ */
+export const VerifiedLedgerSchema = z.object({
+  version: z.literal(1),
+  receipts: z.array(ReceiptEventSchema).default([]),
+  altanaSessions: z.array(AltanaSessionStateSchema).default([]),
+  altanaProofs: z.array(AltanaProofSchema).default([]),
+});
+export type VerifiedLedger = z.infer<typeof VerifiedLedgerSchema>;
+
+const receiptKey = (r: ReceiptEvent) => (r.txHash ? `tx:${r.kind}:${r.txHash.toLowerCase()}` : `id:${r.id}`);
+
+/**
+ * Merges the committed ledger into `db` in place. Stored entries win; ledger
+ * entries are added only when their id (or, for receipts, kind + tx hash) is new.
+ */
+export function mergeVerifiedLedger(db: Database, ledger: VerifiedLedger | null | undefined): Database {
+  if (!ledger) return db;
+  const receiptKeys = new Set(db.receipts.flatMap((r) => [receiptKey(r), `id:${r.id}`]));
+  for (const r of ledger.receipts) {
+    if (receiptKeys.has(receiptKey(r)) || receiptKeys.has(`id:${r.id}`)) continue;
+    db.receipts.push(r);
+    receiptKeys.add(receiptKey(r));
+  }
+  const sessionIds = new Set(db.altanaSessions.map((s) => s.id));
+  for (const s of ledger.altanaSessions) if (!sessionIds.has(s.id)) db.altanaSessions.push(s);
+  const proofIds = new Set(db.altanaProofs.map((p) => p.id));
+  for (const p of ledger.altanaProofs) if (!proofIds.has(p.id)) db.altanaProofs.push(p);
+  return db;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Adapters                                                                    */
@@ -346,9 +433,117 @@ export function resolveDataDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(process.cwd(), ".data");
 }
 
+/* -------------------------------------------------------------------------- */
+/* Private Vercel Blob adapter (durable, shared across instances)               */
+/* -------------------------------------------------------------------------- */
+
+/** Thrown by a versioned save when another writer got there first. */
+export class StoreConflictError extends Error {
+  constructor(message = "The stored document changed since it was read") {
+    super(message);
+    this.name = "StoreConflictError";
+  }
+}
+
+/** An adapter whose saves are conditional on the version that was loaded. */
+export interface VersionedStoreAdapter extends StoreAdapter {
+  loadVersioned(): Promise<{ db: Database; version: string | null }>;
+  /** `version: null` means "create; fail if it exists". Throws StoreConflictError on a lost race. */
+  saveIfVersion(db: Database, version: string | null): Promise<void>;
+}
+
+function isVersioned(a: StoreAdapter): a is VersionedStoreAdapter {
+  return typeof (a as Partial<VersionedStoreAdapter>).saveIfVersion === "function";
+}
+
+/** The two Blob operations the adapter needs. Injected in tests; `vercelBlobStateIO` in production. */
+export interface BlobStateIO {
+  /** Latest content from origin storage, or null when the blob does not exist. */
+  get(pathname: string): Promise<{ text: string; etag: string } | null>;
+  /** `ifMatch: null` = create only. Must throw StoreConflictError when the precondition fails. */
+  put(pathname: string, body: string, ifMatch: string | null): Promise<{ etag: string }>;
+}
+
+export const STATE_BLOB_PATHNAME = "state/pocketlab.json";
+
+export class BlobAdapter implements VersionedStoreAdapter {
+  readonly description: string;
+
+  constructor(
+    private readonly io: BlobStateIO,
+    private readonly pathname: string = STATE_BLOB_PATHNAME,
+  ) {
+    this.description = `blob(private):${pathname}`;
+  }
+
+  async loadVersioned(): Promise<{ db: Database; version: string | null }> {
+    const got = await this.io.get(this.pathname);
+    if (!got) return { db: emptyDatabase(), version: null };
+    return { db: DatabaseSchema.parse(JSON.parse(got.text)), version: got.etag };
+  }
+
+  async saveIfVersion(db: Database, version: string | null): Promise<void> {
+    await this.io.put(this.pathname, JSON.stringify(db), version);
+  }
+
+  async load(): Promise<Database> {
+    return (await this.loadVersioned()).db;
+  }
+
+  /** Unconditional save is not offered: every write goes through Store.update's versioned path. */
+  async save(db: Database): Promise<void> {
+    const { version } = await this.loadVersioned();
+    await this.saveIfVersion(db, version);
+  }
+}
+
+/** Real Blob I/O against a PRIVATE store. `token` is POCKETLAB_STATE_BLOB_TOKEN, never the public clip token. */
+export function vercelBlobStateIO(token: string): BlobStateIO {
+  return {
+    async get(pathname) {
+      const { get, BlobNotFoundError } = await import("@vercel/blob");
+      try {
+        const r = await get(pathname, { access: "private", useCache: false, token });
+        if (!r || r.statusCode !== 200) return null;
+        return { text: await new Response(r.stream).text(), etag: r.blob.etag };
+      } catch (err) {
+        if (err instanceof BlobNotFoundError) return null;
+        throw err;
+      }
+    },
+    async put(pathname, body, ifMatch) {
+      const { put, BlobPreconditionFailedError } = await import("@vercel/blob");
+      try {
+        const res = await put(pathname, body, {
+          access: "private",
+          token,
+          contentType: "application/json",
+          addRandomSuffix: false,
+          cacheControlMaxAge: 60,
+          ...(ifMatch ? { ifMatch } : { allowOverwrite: false }),
+        });
+        return { etag: res.etag };
+      } catch (err) {
+        if (err instanceof BlobPreconditionFailedError) throw new StoreConflictError();
+        // Create-only put lost the race to another instance.
+        if (!ifMatch && err instanceof Error && /already exists/i.test(err.message)) throw new StoreConflictError();
+        throw err;
+      }
+    },
+  };
+}
+
 export function createAdapter(env: NodeJS.ProcessEnv = process.env): StoreAdapter {
-  const driver = (env.POCKETLAB_STORE_DRIVER ?? "file").trim().toLowerCase();
+  const stateToken = env.POCKETLAB_STATE_BLOB_TOKEN?.trim();
+  const driver = (env.POCKETLAB_STORE_DRIVER?.trim() || (stateToken ? "blob" : "file")).toLowerCase();
   if (driver === "memory") return new MemoryAdapter();
+  if (driver === "blob") {
+    if (!stateToken) throw new Error('POCKETLAB_STORE_DRIVER="blob" needs POCKETLAB_STATE_BLOB_TOKEN (a PRIVATE Blob store token)');
+    if (stateToken === env.BLOB_READ_WRITE_TOKEN?.trim()) {
+      throw new Error("POCKETLAB_STATE_BLOB_TOKEN must be a separate PRIVATE store, not the public clip store token");
+    }
+    return new BlobAdapter(vercelBlobStateIO(stateToken));
+  }
   if (driver !== "file") throw new Error(`Unknown POCKETLAB_STORE_DRIVER "${driver}"`);
   return new JsonFileAdapter(resolveDataDir(env));
 }
@@ -357,30 +552,63 @@ export function createAdapter(env: NodeJS.ProcessEnv = process.env): StoreAdapte
 /* Store                                                                        */
 /* -------------------------------------------------------------------------- */
 
+/** Retries after a lost optimistic-concurrency race (so up to 4 attempts in total). */
+export const STORE_CONFLICT_RETRIES = 3;
+
+export interface StoreOptions {
+  /** Read-only ledger merged into every read. Defaults to none. */
+  ledger?: VerifiedLedger | null;
+}
+
 export class Store {
   /** Serializes read-modify-write cycles within this process. */
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly ledger: VerifiedLedger | null;
 
-  constructor(private readonly adapter: StoreAdapter) {}
+  constructor(
+    private readonly adapter: StoreAdapter,
+    opts: StoreOptions = {},
+  ) {
+    this.ledger = opts.ledger ?? null;
+  }
 
   get description() {
     return this.adapter.description;
   }
 
-  read(): Promise<Database> {
-    return this.adapter.load();
+  async read(): Promise<Database> {
+    return mergeVerifiedLedger(await this.adapter.load(), this.ledger);
   }
 
   /**
    * Run `fn` against the latest data and persist the result atomically.
    * The draft is re-validated before saving, so a bad write never lands.
+   *
+   * With a versioned adapter (Blob), the save is conditional on the version
+   * that was read. If another instance wrote in between, the latest document
+   * is reloaded and `fn` runs again on it (up to STORE_CONFLICT_RETRIES times),
+   * so `fn` must only change the draft it is given.
    */
   update<T>(fn: (draft: Database) => T | Promise<T>): Promise<T> {
     const run = this.queue.then(async () => {
-      const draft = await this.adapter.load();
-      const result = await fn(draft);
-      await this.adapter.save(DatabaseSchema.parse(draft));
-      return result;
+      const adapter = this.adapter;
+      if (!isVersioned(adapter)) {
+        const draft = mergeVerifiedLedger(await adapter.load(), this.ledger);
+        const result = await fn(draft);
+        await adapter.save(DatabaseSchema.parse(draft));
+        return result;
+      }
+      for (let attempt = 0; ; attempt++) {
+        const { db, version } = await adapter.loadVersioned();
+        const draft = mergeVerifiedLedger(db, this.ledger);
+        const result = await fn(draft);
+        try {
+          await adapter.saveIfVersion(DatabaseSchema.parse(draft), version);
+          return result;
+        } catch (err) {
+          if (!(err instanceof StoreConflictError) || attempt >= STORE_CONFLICT_RETRIES) throw err;
+        }
+      }
     });
     this.queue = run.catch(() => {});
     return run;
@@ -392,8 +620,8 @@ export const nowIso = () => new Date().toISOString();
 
 const globalForStore = globalThis as unknown as { __pocketlabStore?: Store };
 
-/** Process-wide store (survives Next.js dev hot reloads). */
+/** Process-wide store (survives Next.js dev hot reloads). Merges data/verified-mainnet.json. */
 export function getStore(): Store {
-  globalForStore.__pocketlabStore ??= new Store(createAdapter());
+  globalForStore.__pocketlabStore ??= new Store(createAdapter(), { ledger: VerifiedLedgerSchema.parse(verifiedMainnetLedger) });
   return globalForStore.__pocketlabStore;
 }
