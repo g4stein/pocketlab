@@ -2,6 +2,7 @@
   "name": "pocketlab",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -14,6 +15,10 @@
     "check:x402": "tsx --conditions=react-server scripts/check-x402-supported.ts",
     "x402:buy": "tsx --conditions=react-server scripts/x402-buy-order.ts",
     "tester:submit": "tsx --conditions=react-server scripts/tester-submit.ts",
+    "altana:setup": "tsx --conditions=react-server scripts/altana-setup.ts",
+    "altana:revoke": "tsx --conditions=react-server scripts/altana-revoke.ts",
+    "altana:overcap": "tsx --conditions=react-server scripts/altana-overcap.ts",
+    "textile:payout": "tsx --conditions=react-server scripts/textile-payout.ts",
     "test": "POCKETLAB_STORE_DRIVER=memory tsx --conditions=react-server --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
