@@ -39,14 +39,3 @@ export function useNow(): number {
 export function useClockEpoch(): number {
   return useSyncExternalStore(subscribe, () => epoch, () => 0);
 }
-
-const noopSubscribe = () => () => {};
-
-/** window.location.origin on the client, a placeholder on the server. */
-export function useOrigin(): string {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => window.location.origin,
-    () => "https://your-pocketlab-host",
-  );
-}

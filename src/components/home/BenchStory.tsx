@@ -143,7 +143,7 @@ export function BenchStory() {
             <h2>
               Every payment in the loop, <span className="muted">linked to its mainnet tx.</span>
             </h2>
-            <p className="chapter-sub">usebuy.ai pre-flight, the x402 commission, the tester payout in USD₮ or a local stablecoin, the retest, and the Altana revoke. A step without a tx says so.</p>
+            <p className="chapter-sub">The x402 commission, the buyer&apos;s private unlock, the tester payout in USD₮ or a local stablecoin through Textile FX, the retest, and the Altana revoke. A step without a tx says so.</p>
           </header>
           <div className="chapter-body">
             <Ledger benchCase={selected} readAt={readAt} refresh={refresh} />

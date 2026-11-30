@@ -26,6 +26,8 @@ const NETWORKS: { value: NetworkProfile; label: string }[] = [
 
 type Viewport = (typeof VIEWPORTS)[number]["value"];
 
+const LOADING = <span className="text-ink-3">Loading…</span>;
+
 function isHttpUrl(v: string) {
   try {
     const u = new URL(v);
@@ -88,7 +90,7 @@ function Field({ label, hint, error, children }: { label: string; hint?: string;
 }
 
 export function OrderConsole() {
-  const { status } = useSystemStatus();
+  const { status, loading } = useSystemStatus();
   const { cases, refresh } = useCases();
 
   const [requester, setRequester] = useState("");
@@ -97,8 +99,6 @@ export function OrderConsole() {
   const [task, setTask] = useState("");
   const [viewport, setViewport] = useState<Viewport>("360x800");
   const [network, setNetwork] = useState<NetworkProfile>("3g");
-  const [reward, setReward] = useState(2);
-  const [preflight, setPreflight] = useState(true);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<ApiError | null>(null);
@@ -120,7 +120,9 @@ export function OrderConsole() {
   const altana = status?.altana;
   const capRow = altana?.spendCaps.find((c) => c.tokenLabel === "USD₮");
   const headroom = capRow ? BigInt(capRow.limit) - BigInt(altana?.spentTodayUsdt ?? "0") : null;
-  const rewardAtomic = devMode ? usdToAtomic(reward) : (status?.x402.orderPriceAtomic ?? usdToAtomic(2));
+  // The tester reward is the order's x402 price (the settled amount), so there is no separate reward input.
+  const configuredPrice = status?.x402.orderPriceAtomic;
+  const rewardAtomic = configuredPrice && configuredPrice !== "0" ? configuredPrice : usdToAtomic(2);
   const x402Ready = Boolean(status?.x402.configured);
 
   /** POST the order to the x402 endpoint unpaid: a 402 carries the terms; 503 means the seller is not configured. */
@@ -252,69 +254,34 @@ export function OrderConsole() {
                   <Segmented label="Network profile" value={network} onChange={setNetwork} options={NETWORKS} />
                 </div>
               </div>
-              <div className="grid gap-2">
-                <span className="flex justify-between">
-                  <span className="label">Tester reward</span>
-                  <span className="text-[13px] text-ink-3">$1 – $10 USD₮</span>
-                </span>
-                <div className="flex items-center gap-4">
-                  <input
-                    type="range"
-                    min={1}
-                    max={10}
-                    step={0.5}
-                    value={reward}
-                    onChange={(e) => setReward(Number(e.target.value))}
-                    className="h-10 flex-1 accent-[var(--accent)]"
-                    aria-label="Tester reward in USD₮"
-                  />
-                  <output className="score w-32 text-right">
-                    {reward.toFixed(2)} <span className="text-[14px] text-ink-3">USD₮</span>
-                  </output>
-                </div>
-              </div>
             </Part>
           </div>
 
-          <Part no="B" title="Pre-flight check">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={preflight}
-              onClick={() => setPreflight((p) => !p)}
-              className="flex w-full items-center justify-between gap-4 rounded-xl border border-line bg-bg p-4 text-left"
-            >
-              <span>
-                <span className="block font-medium">usebuy.ai pre-flight</span>
-                <span className="block text-[14px] text-ink-2">Probe the release URL before a tester is paid.</span>
-              </span>
-              <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${preflight ? "bg-accent" : "bg-line-2"}`}>
-                <span className={`absolute top-1 h-5 w-5 rounded-full bg-card shadow transition-[left] ${preflight ? "left-6" : "left-1"}`} />
-              </span>
-            </button>
-            <p className="text-[14px] text-ink-2">Paid from the Altana session at the price usebuy.ai quotes at call time. Not wired yet: nothing is called.</p>
-          </Part>
-
-          <Part no="C" title="Session budget">
+          <div className="min-w-0 lg:col-span-2">
+          <Part no="B" title="Price and session budget">
             <dl className="grid grid-cols-2 gap-4">
-              <KeyValue k={devMode ? "Reward" : "x402 price"}>{formatToken(rewardAtomic)}</KeyValue>
-              <KeyValue k="Pre-flight">{preflight ? "Quoted at call" : "Off"}</KeyValue>
-              <KeyValue k="Session headroom">{headroom !== null ? `${formatUnits(headroom < BigInt(0) ? BigInt(0) : headroom, 6)} USD₮` : "No session"}</KeyValue>
-              <KeyValue k="x402 assets">{status?.x402.assets.join(" · ") ?? TOKENS.USDT.displaySymbol}</KeyValue>
-              <KeyValue k="PayTo" className="col-span-2">
-                {status?.payTo ?? "Not configured (PAYTO_ADDRESS)"}
+              <KeyValue k="x402 price · tester reward">{loading ? LOADING : formatToken(rewardAtomic)}</KeyValue>
+              <KeyValue k="Session headroom">
+                {loading ? LOADING : headroom !== null ? `${formatUnits(headroom < BigInt(0) ? BigInt(0) : headroom, 6)} USD₮` : "No session"}
               </KeyValue>
+              <KeyValue k="x402 assets">{status?.x402.assets.join(" · ") ?? TOKENS.USDT.displaySymbol}</KeyValue>
+              <KeyValue k="PayTo">{loading ? LOADING : (status?.payTo ?? "Not configured (PAYTO_ADDRESS)")}</KeyValue>
             </dl>
+            <p className="text-[13px] text-ink-2">
+              One fixed price per run, set by the deployment (X402_ORDER_PRICE_ATOMIC). The full settled amount is the tester&apos;s reward, paid when you accept the run.
+            </p>
             <button type="submit" className="btn w-full" disabled={busy}>
               {busy ? "Commissioning…" : devMode ? "Store unfunded dev case" : "Commission test via x402"}
               <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
             </button>
             <p className="text-[13px] text-ink-2">
-              {devMode
-                ? "Dev mode stores the case unfunded and takes no payment. Paid orders: POST /api/x402/orders."
-                : x402Ready
-                  ? "Returns the x402 terms (402). Your agent pays them; the case is stored with the settled Celo tx hash."
-                  : "The x402 seller is not configured on this deployment (X402_API_KEY, PAYTO_ADDRESS)."}
+              {loading
+                ? "Reading the deployment's x402 settings…"
+                : devMode
+                  ? "Dev mode stores the case unfunded and takes no payment. Paid orders: POST /api/x402/orders."
+                  : x402Ready
+                    ? "Returns the x402 terms (402). Your agent pays them; the case is stored with the settled Celo tx hash."
+                    : "The x402 seller is not configured on this deployment (X402_API_KEY, PAYTO_ADDRESS)."}
             </p>
             {devMode && (
               <button type="button" className="btn ghost w-full" disabled={busy || !valid} onClick={() => { setTerms(null); setNotice(null); void requestTerms(orderBody(), setNotice); }}>
@@ -336,6 +303,7 @@ export function OrderConsole() {
               </div>
             )}
           </Part>
+          </div>
         </form>
 
         <aside className="card h-fit min-w-0">

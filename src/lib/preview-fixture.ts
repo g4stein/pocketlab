@@ -59,20 +59,6 @@ export const CALIBRATION_PREVIEW: BenchCase = {
   },
   receipts: [
     {
-      id: "p1",
-      step: "PRE-FLIGHT",
-      title: "usebuy.ai reachability probe",
-      detail: "Release URL answered 200 before commissioning",
-      token: "USDT",
-      amount: "10000",
-      txHash: null,
-      attributionVerified: null,
-      attributionCodes: [],
-      status: "awaiting",
-      rampUrl: null,
-      createdAt: null,
-    },
-    {
       id: "p2",
       step: "X402 · RUN #01",
       title: "Test commissioned by developer agent",

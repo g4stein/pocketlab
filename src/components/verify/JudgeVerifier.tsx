@@ -10,7 +10,7 @@ import { ApiNotice, CopyButton, PageHead, ProofNote, Status, TxRef } from "@/com
 import type { AltanaProofPublic, ApiError, BenchReceiptLine, VerifyTagResponse } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
-import { useNow, useOrigin } from "@/lib/client/use-clock";
+import { useNow } from "@/lib/client/use-clock";
 import { addressUrl, countdown, erc8004ScanUrl, formatToken, formatUnits, isTxHash, truncateMiddle } from "@/lib/format";
 import { repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
 
@@ -52,6 +52,7 @@ function ExtLink({ href, children }: { href: string | null; children: ReactNode 
 }
 
 const NOT_SET = <span className="text-ink-3">Not set</span>;
+const LOADING = <span className="text-ink-3">Loading…</span>;
 
 /** One-line middle-truncated address (0x8004…a432). The full value is in the tooltip and the row's Copy button. */
 function Addr({ value, prefix }: { value: string; prefix?: string }) {
@@ -179,10 +180,14 @@ function TagVerifier() {
   );
 }
 
-export function JudgeVerifier() {
+/** `publicUrl` comes from POCKETLAB_PUBLIC_URL on the server (fallback: the production deployment). */
+export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
   const { status, loading, error } = useSystemStatus();
   const now = useNow();
-  const origin = useOrigin();
+  const origin = publicUrl;
+  // While /api/system/status loads, show "Loading…" instead of flashing "Not set".
+  const blank = loading ? LOADING : NOT_SET;
+  const waiting = (text: string) => (loading ? "Loading" : text);
   const s = status;
   const altana = s?.altana ?? null;
   const usdtCap = altana?.spendCaps.find((c) => c.tokenLabel === "USD₮");
@@ -214,27 +219,27 @@ export function JudgeVerifier() {
             Not set, never a placeholder.
           </>
         }
-        aside={<Status tone={error ? "bad" : s ? "ok" : "warn"}>{loading ? "Reading…" : error ? `Error: ${error}` : `Read ${s?.generatedAt.slice(11, 19)} UTC`}</Status>}
+        aside={<Status tone={error ? "bad" : s ? "ok" : loading ? "idle" : "warn"}>{loading ? "Reading…" : error ? `Error: ${error}` : `Read ${s?.generatedAt.slice(11, 19)} UTC`}</Status>}
       />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2 2xl:grid-cols-3">
-        <Cell code="J1" title="Single agent wallet" tone={s?.agentWallet ? "ok" : "warn"} stateText={s?.agentWallet ? "Configured" : "Not set"}>
+        <Cell code="J1" title="Single agent wallet" tone={s?.agentWallet ? "ok" : loading ? "idle" : "warn"} stateText={s?.agentWallet ? "Configured" : waiting("Not set")}>
           <Row k="Address" copy={s?.agentWallet}>
-            {s?.agentWallet ? <ExtLink href={addressUrl(s.agentWallet)}>{s.agentWallet}</ExtLink> : NOT_SET}
+            {s?.agentWallet ? <ExtLink href={addressUrl(s.agentWallet)}>{s.agentWallet}</ExtLink> : blank}
           </Row>
           <Row k="Chain">{CHAIN_LABEL}</Row>
           <Row k="Roles">
             <span className="font-sans text-[14px]">Altana smart wallet · Keystore XP · ERC-8004 owner · x402 PayTo</span>
           </Row>
           <Row k="x402 PayTo">
-            {s?.payTo ?? NOT_SET}
+            {s?.payTo ?? blank}
             {s?.payTo && <span className={payToMatches ? "text-accent-ink" : "text-fail"}>{payToMatches ? " · same as agent wallet" : " · differs from agent wallet"}</span>}
           </Row>
         </Cell>
 
-        <Cell code="J2" title="ERC-8004 identity" tone={s?.erc8004AgentId ? "ok" : "warn"} stateText={s?.erc8004AgentId ? "Registered" : "Pending"}>
+        <Cell code="J2" title="ERC-8004 identity" tone={s?.erc8004AgentId ? "ok" : loading ? "idle" : "warn"} stateText={s?.erc8004AgentId ? "Registered" : waiting("Pending")}>
           <Row k="Agent ID" copy={s?.erc8004AgentId}>
-            {s?.erc8004AgentId ? <ExtLink href={erc8004ScanUrl(s.erc8004AgentId)}>#{s.erc8004AgentId} on 8004scan</ExtLink> : NOT_SET}
+            {s?.erc8004AgentId ? <ExtLink href={erc8004ScanUrl(s.erc8004AgentId)}>#{s.erc8004AgentId} on 8004scan</ExtLink> : blank}
           </Row>
           <Row k="Registry" copy={CONTRACTS.erc8004IdentityRegistry}>
             <ExtLink href={addressUrl(CONTRACTS.erc8004IdentityRegistry)}>
@@ -251,9 +256,9 @@ export function JudgeVerifier() {
           <TagVerifier />
         </Cell>
 
-        <Cell code="J4" title="Self Agent ID" tone={s?.selfAgentId ? "ok" : "warn"} stateText={s?.selfAgentId ? "Registered" : "Pending"}>
+        <Cell code="J4" title="Self Agent ID" tone={s?.selfAgentId ? "ok" : loading ? "idle" : "warn"} stateText={s?.selfAgentId ? "Registered" : waiting("Pending")}>
           <Row k="agentId" copy={s?.selfAgentId}>
-            {s?.selfAgentId ? <ExtLink href={selfAgentInfoUrl(s.selfAgentId)}>{s.selfAgentId} · agent-api.self.xyz</ExtLink> : NOT_SET}
+            {s?.selfAgentId ? <ExtLink href={selfAgentInfoUrl(s.selfAgentId)}>{s.selfAgentId} · agent-api.self.xyz</ExtLink> : blank}
           </Row>
           <Row k="Sybil limit">{s?.sybilLimit ?? 5} agents per human · 1 first-attempt reward per nullifier</Row>
           <Row k="Network">{s?.selfNetwork ?? "mainnet"}</Row>
@@ -265,12 +270,12 @@ export function JudgeVerifier() {
           </Row>
         </Cell>
 
-        <Cell code="J5" title="Altana session" tone={altana?.status === "active" ? "ok" : altana ? "bad" : "warn"} stateText={altana ? altana.status : "No session"}>
+        <Cell code="J5" title="Altana session" tone={altana?.status === "active" ? "ok" : altana ? "bad" : loading ? "idle" : "warn"} stateText={altana ? altana.status : waiting("No session")}>
           <Row k="Wallet" copy={altana?.walletAddress}>
-            {altana ? <ExtLink href={addressUrl(altana.walletAddress)}><Addr value={altana.walletAddress} /></ExtLink> : NOT_SET}
+            {altana ? <ExtLink href={addressUrl(altana.walletAddress)}><Addr value={altana.walletAddress} /></ExtLink> : blank}
           </Row>
           <Row k="Spend cap">
-            {usdtCap ? `${formatUnits(usdtCap.limit, 6)} USD₮ / ${usdtCap.period} · spent ${formatUnits(altana?.spentTodayUsdt ?? "0", 6)}` : NOT_SET}
+            {usdtCap ? `${formatUnits(usdtCap.limit, 6)} USD₮ / ${usdtCap.period} · spent ${formatUnits(altana?.spentTodayUsdt ?? "0", 6)}` : blank}
           </Row>
           <Row k="Local caps">
             {altana && altana.spendCaps.length > 1
@@ -281,11 +286,11 @@ export function JudgeVerifier() {
                     return t ? formatToken(c.limit, t.symbol, 0) : c.tokenLabel;
                   })
                   .join(" · ")
-              : NOT_SET}
+              : blank}
           </Row>
-          <Row k="Allowlist">{altana?.allowlist.length ? altana.allowlist.map((a) => a.label).join(" · ") : NOT_SET}</Row>
+          <Row k="Allowlist">{altana?.allowlist.length ? altana.allowlist.map((a) => a.label).join(" · ") : blank}</Row>
           <Row k="Expiry">
-            {altana ? `${new Date(altana.expiry * 1000).toISOString().replace(".000", "")}${now ? ` · ${countdown(altana.expiry - now / 1000)} left` : ""}` : NOT_SET}
+            {altana ? `${new Date(altana.expiry * 1000).toISOString().replace(".000", "")}${now ? ` · ${countdown(altana.expiry - now / 1000)} left` : ""}` : blank}
           </Row>
           <Row k="Grant tx">
             <TxRef hash={altana?.grantTxHash} compact />
@@ -294,14 +299,14 @@ export function JudgeVerifier() {
             <TxRef hash={altana?.revokeTxHash} compact />
           </Row>
           <Row k="Over-cap">
-            <ProofRow proof={altana?.overCapProof ?? null} empty="No over-cap attempt recorded yet" />
+            <ProofRow proof={altana?.overCapProof ?? null} empty={waiting("No over-cap attempt recorded yet")} />
           </Row>
           <Row k="Post-revoke">
-            <ProofRow proof={altana?.postRevokeProof ?? null} empty={altana?.status === "revoked" ? "Revoked · blocked-payment check not recorded yet" : "Session not revoked yet"} />
+            <ProofRow proof={altana?.postRevokeProof ?? null} empty={altana?.status === "revoked" ? "Revoked · blocked-payment check not recorded yet" : waiting("Session not revoked yet")} />
           </Row>
         </Cell>
 
-        <Cell code="J6" title="Textile FX corridor" tone={s?.latestTextileSwap ? "ok" : "warn"} stateText={s?.latestTextileSwap ? "Settled" : "Awaiting"}>
+        <Cell code="J6" title="Textile FX corridor" tone={s?.latestTextileSwap ? "ok" : loading ? "idle" : "warn"} stateText={s?.latestTextileSwap ? "Settled" : waiting("Awaiting")}>
           <Row k="Corridors">USD₮ to and from {PAYOUT_LOCAL_TOKENS.map((t) => TOKENS[t].displaySymbol).join(" · ")}</Row>
           <Row k="Reactor" copy={CONTRACTS.textileLimitOrderReactor}>
             <ExtLink href={addressUrl(CONTRACTS.textileLimitOrderReactor)}>

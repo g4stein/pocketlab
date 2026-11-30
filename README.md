@@ -1,6 +1,6 @@
 # PocketLab
 
-Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A buyer agent pays over x402 to have a Self-verified human test one release URL and one user task on a real phone. The buyer then pays again to unlock the clip and the timestamped failure report, and can order a post-fix retest from the same tester. Testers are paid in USD₮ or a local stablecoin through Textile FX.
+Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A buyer agent pays over x402 to have a Self-verified human test one release URL and one user task on a real phone. The buyer then pays again to unlock the clip and the timestamped failure report (private to that buyer), accepts the run, and the agent pays the tester automatically in USD₮ or a local stablecoin through Textile FX, under its Altana session key. The buyer can then order a post-fix retest from the same tester.
 
 - **Live app:** https://pocketlab-eight.vercel.app
 - **Agent card:** `/.well-known/agent-card.json`, also served at `/api/agent-card.json` (ERC-8004 `registration-v1`, x402 block, `attributionTag: "celo_66e4368ef8c6"`)
@@ -20,6 +20,14 @@ Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x40
   - **Refusal evidence:** over-cap and post-revoke attempts are refused by the relay's simulation. The refusal is stored as "relay simulation refused · no tx sent".
   - **Admin key:** it never runs on Vercel. `getAltanaAdminClient` throws when `VERCEL` is set.
 - **x402 v2 paid routes.** `POST /api/x402/orders` and `POST /api/x402/results/[orderId]/unlock` are served through Celo's native facilitator. They accept USD₮, USDC and USA₮ (6 decimals, EIP-3009). A case is stored only after settlement, with the settled tx hash.
+  - **Reserve before settle.** After the facilitator verifies a payment and before it settles, the route re-checks the order and writes a payment intent in one atomic store update. A known conflict (a retest already open or in flight, a second concurrent unlock, a payer who is not the buyer) cancels the payment, so nothing is charged.
+  - **Private unlocks.** Only the wallet that paid for the order can unlock it. The clip URL and failure label are returned to that buyer only and never appear on `GET /api/cases`. The buyer re-reads the report for free by signing `PocketLab unlock` (headers `x-pocketlab-buyer`, `x-pocketlab-timestamp`, `x-pocketlab-signature`).
+  - **Recovery.** If a settled payment cannot be stored after 3 attempts, its intent is marked `settled_unrecorded` with the tx hash. `POST /api/admin/reconcile` (bearer) checks the Transfer on Celo and replays the stored order. `GET` lists intents that need attention.
+- **Accept → automatic payout.** `POST /api/orders/[orderId]/accept` with `{ submissionId }`, signed by the buyer (`PocketLab accept`), pays the tester at the address they signed into the Self-gated manifest:
+  - USD₮: one Altana session transfer.
+  - Local token: Textile FX firm RFQ, Altana approve + swap, then an Altana transfer of the exact amount received.
+  - Every call goes through the session key's caps, allowlist and expiry. The payout state (`paid`, `failed`, `partial`, `needs_review`) is stored. Calling accept again retries a payout that failed before broadcasting, or sends only the transfer after a partial swap.
+  - Local-token payouts on Vercel need `TEXTILE_API_KEY` (the keyless TakerControl proof needs the admin key, which never runs on Vercel). The agent wallet must hold USD₮ for the payout: a buyer who pays in USDC or USA₮ funds the wallet in that token.
 - **Self Agent ID Sybil gate.** Tester requests must be signed by a Self-registered agent. `SELF_MAX_AGENTS_PER_HUMAN` must be between `2` and `100`. One first-attempt reward is allowed per human nullifier. Responses: `200` allowed, `403` unverified agent, `429` the same human's other agent already took the job.
 - **Textile FX RFQ v2.**
   - USD₮ is converted to cNGN, wARS, wBRL, wMXN, wCOP or IDRX.
@@ -68,7 +76,7 @@ npm run dev
 | `npm run check:x402` | Read-only check of the facilitator's supported assets against on-chain metadata |
 | `npm run reputation` | ERC-8004 feedback; dry run, `--send` sends one tagged tx |
 | `npm run self:demo` | Signed Self gate requests against `POCKETLAB_URL` (200 / 403 / 429 lanes) |
-| `npm run x402:buy` | x402 buyer order; dry run, `--pay` pays from `BUYER_PRIVATE_KEY` |
+| `npm run x402:buy` | x402 buyer order, retest or unlock; dry run, `--pay` pays from `BUYER_PRIVATE_KEY`. `--accept <orderId> --submission <id>` signs the accept that triggers the tester payout |
 | `npm run tester:submit` | Self-signed clip submission |
 | `npm run altana:setup` | Sizes caps from live Textile previews and quotes the grant; `--send` grants the session key, `--sync` pushes it to the deployment |
 | `npm run altana:overcap` | Over-cap (or post-revoke) relay simulation with the session key; `--sync` pushes the proof |
@@ -80,11 +88,11 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 80 tests in 20 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm test        # 107 tests in 28 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 
-The test files are `admin-sync-store`, `altana-policy`, `attribution`, `repo-refs`, `self-gate`, `textile-fx`, `video` and `x402-config`.
+The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `paid-flows`, `repo-refs`, `self-gate`, `textile-fx`, `video` and `x402-config`.
 
 Read-only checks against the live app:
 
@@ -105,3 +113,7 @@ Every entry below is filled only after the funded wallet produces a real, verifi
 | Self Sybil demo run (200 / 403 / 429) | Pending funding |
 | x402 settlement tx | Pending funding |
 | Textile FX payout tx | Pending funding |
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). The UI design patterns in `src/app/globals.css` are adapted from the MIT-licensed Ferrow template, which keeps its own copyright. The illustrations are original.
