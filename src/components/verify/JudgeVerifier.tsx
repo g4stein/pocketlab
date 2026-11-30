@@ -7,11 +7,11 @@ import { JudgeIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
 import { useSystemStatus } from "@/components/status/StatusProvider";
 import { ApiNotice, CopyButton, PageHead, Status, TxRef } from "@/components/ui";
-import type { ApiError, BenchReceiptLine } from "@/lib/bench-model";
-import { CELO_ATTRIBUTION_TAG, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
+import type { ApiError, BenchReceiptLine, VerifyTagResponse } from "@/lib/bench-model";
+import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useNow, useOrigin } from "@/lib/client/use-clock";
-import { addressUrl, countdown, erc8004ScanUrl, formatToken, formatUnits, isTxHash } from "@/lib/format";
+import { addressUrl, countdown, erc8004ScanUrl, formatToken, formatUnits, isTxHash, truncateMiddle } from "@/lib/format";
 import { repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
 
 type CellTone = "ok" | "warn" | "bad" | "idle";
@@ -53,6 +53,18 @@ function ExtLink({ href, children }: { href: string | null; children: ReactNode 
 
 const NOT_SET = <span className="text-ink-3">Not set</span>;
 
+/** One-line middle-truncated address (0x8004…a432). The full value is in the tooltip and the row's Copy button. */
+function Addr({ value, prefix }: { value: string; prefix?: string }) {
+  return (
+    <span className="whitespace-nowrap" title={value}>
+      {prefix && <span className="font-sans text-[14px]">{prefix} </span>}
+      {truncateMiddle(value, 6, 4)}
+    </span>
+  );
+}
+
+const CHAIN_LABEL = `Celo ${CELO_CHAIN_ID}`;
+
 function ReceiptSummary({ line }: { line: BenchReceiptLine | null }) {
   if (!line) return <TxRef hash={null} />;
   return (
@@ -63,11 +75,19 @@ function ReceiptSummary({ line }: { line: BenchReceiptLine | null }) {
   );
 }
 
+const VERDICT_TEXT: Record<VerifyTagResponse["verdict"], string> = {
+  match: "Tag present",
+  other_tags: "Tagged, not with ours",
+  untagged: "No ERC-8021 suffix",
+};
+
 function TagVerifier() {
   const [hash, setHash] = useState("");
-  const [result, setResult] = useState<ApiError | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [res, setRes] = useState<VerifyTagResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const valid = isTxHash(hash);
+  const tone = res ? (res.verdict === "match" ? (res.credited ? "text-accent-ink" : "text-warn") : "text-fail") : "text-ink-3";
 
   return (
     <form
@@ -76,9 +96,10 @@ function TagVerifier() {
         e.preventDefault();
         if (!valid) return;
         setBusy(true);
-        const r = await postJson("/api/verify-tag", { hash });
+        const r = await postJson<VerifyTagResponse>("/api/verify-tag", { hash });
         setBusy(false);
-        setResult(r.ok ? null : r.error);
+        setRes(r.ok ? r.data : null);
+        setError(r.ok ? null : r.error);
       }}
     >
       <label className="label" htmlFor="tag-hash">
@@ -91,7 +112,8 @@ function TagVerifier() {
           value={hash}
           onChange={(e) => {
             setHash(e.target.value.trim());
-            setResult(null);
+            setRes(null);
+            setError(null);
           }}
           placeholder="0x… (64 hex characters)"
           spellCheck={false}
@@ -106,11 +128,33 @@ function TagVerifier() {
         <dt className="text-ink-3">Expect</dt>
         <dd>{CELO_ATTRIBUTION_TAG}</dd>
         <dt className="text-ink-3">Decoded</dt>
-        <dd className="text-ink-3">{result ? "— decoder not wired" : "—"}</dd>
+        <dd className={res?.codes.length ? "break-all" : "text-ink-3"}>{res ? (res.codes.length ? res.codes.join(",") : "none") : "—"}</dd>
         <dt className="text-ink-3">Match</dt>
-        <dd className="text-ink-3">—</dd>
+        <dd className={tone}>
+          {res
+            ? `${VERDICT_TEXT[res.verdict]}${res.combinedAltana ? " · Altana merged" : ""}${res.verdict === "match" && !res.credited ? " · not credited" : ""}`
+            : "—"}
+        </dd>
+        {res && (
+          <>
+            <dt className="text-ink-3">Read via</dt>
+            <dd>
+              {res.method} · schema {res.schemaId ?? "—"} · tx {res.receiptStatus}
+            </dd>
+            {res.sender && (
+              <>
+                <dt className="text-ink-3">Sender</dt>
+                <dd title={res.sender}>{truncateMiddle(res.sender, 6, 4)}</dd>
+              </>
+            )}
+            <dt className="text-ink-3">Explorer</dt>
+            <dd>
+              <ExtLink href={res.celoscanUrl}>Celoscan</ExtLink>
+            </dd>
+          </>
+        )}
       </dl>
-      {result && <ApiNotice error={result} />}
+      {error && <ApiNotice error={error} />}
     </form>
   );
 }
@@ -127,8 +171,11 @@ export function JudgeVerifier() {
   const curls = [
     `curl -s ${origin}/api/system/status`,
     `curl -s ${origin}/api/cases`,
+    `curl -s ${origin}/api/agent-card.json`,
+    `curl -si -X POST ${origin}/api/x402/orders -H 'content-type: application/json' -d '{"releaseUrl":"https://example.com","task":"Open the home page","targetDevice":{"viewport":"360x800","network":"3g"}}'`,
     `curl -s -X POST ${origin}/api/verify-tag -H 'content-type: application/json' -d '{"hash":"0x<celo-tx-hash>"}'`,
     `curl -s -X POST ${origin}/api/self/test-gate`,
+    `curl -s ${origin}/api/self/test-gate`,
     ...(s?.selfAgentId ? [`curl -s ${selfAgentInfoUrl(s.selfAgentId)}`] : []),
   ];
 
@@ -153,6 +200,7 @@ export function JudgeVerifier() {
           <Row k="Address" copy={s?.agentWallet}>
             {s?.agentWallet ? <ExtLink href={addressUrl(s.agentWallet)}>{s.agentWallet}</ExtLink> : NOT_SET}
           </Row>
+          <Row k="Chain">{CHAIN_LABEL}</Row>
           <Row k="Roles">
             <span className="font-sans text-[14px]">Altana smart wallet · Keystore XP · ERC-8004 owner · x402 PayTo</span>
           </Row>
@@ -167,14 +215,17 @@ export function JudgeVerifier() {
             {s?.erc8004AgentId ? <ExtLink href={erc8004ScanUrl(s.erc8004AgentId)}>#{s.erc8004AgentId} on 8004scan</ExtLink> : NOT_SET}
           </Row>
           <Row k="Registry" copy={CONTRACTS.erc8004IdentityRegistry}>
-            <ExtLink href={addressUrl(CONTRACTS.erc8004IdentityRegistry)}>{CONTRACTS.erc8004IdentityRegistry}</ExtLink>
+            <ExtLink href={addressUrl(CONTRACTS.erc8004IdentityRegistry)}>
+              <Addr value={CONTRACTS.erc8004IdentityRegistry} />
+            </ExtLink>
           </Row>
         </Cell>
 
-        <Cell code="J3" title="ERC-8021 tag verifier" tone="warn" stateText="Decoder · Task 3">
+        <Cell code="J3" title="ERC-8021 tag verifier" tone="ok" stateText="Live · mainnet RPC">
           <Row k="Tag" copy={CELO_ATTRIBUTION_TAG}>
             {CELO_ATTRIBUTION_TAG}
           </Row>
+          <Row k="Chain">{CHAIN_LABEL}</Row>
           <TagVerifier />
         </Cell>
 
@@ -182,7 +233,7 @@ export function JudgeVerifier() {
           <Row k="agentId" copy={s?.selfAgentId}>
             {s?.selfAgentId ? <ExtLink href={selfAgentInfoUrl(s.selfAgentId)}>{s.selfAgentId} · agent-api.self.xyz</ExtLink> : NOT_SET}
           </Row>
-          <Row k="sybilLimit">{s?.sybilLimit ?? 5} agents per human · 1 first-attempt reward per nullifier</Row>
+          <Row k="Sybil limit">{s?.sybilLimit ?? 5} agents per human · 1 first-attempt reward per nullifier</Row>
           <Row k="Network">{s?.selfNetwork ?? "mainnet"}</Row>
           <Row k="Gate code" copy={`${SELF_GATE_REF.path}:${SELF_GATE_REF.line}`}>
             <ExtLink href={repoBlobUrl(SELF_GATE_REF)}>
@@ -212,7 +263,9 @@ export function JudgeVerifier() {
         <Cell code="J6" title="Textile FX corridor" tone={s?.latestTextileSwap ? "ok" : "warn"} stateText={s?.latestTextileSwap ? "Settled" : "Awaiting"}>
           <Row k="Corridors">USD₮ to and from {PAYOUT_LOCAL_TOKENS.map((t) => TOKENS[t].displaySymbol).join(" · ")}</Row>
           <Row k="Reactor" copy={CONTRACTS.textileLimitOrderReactor}>
-            <ExtLink href={addressUrl(CONTRACTS.textileLimitOrderReactor)}>LimitOrderReactor {CONTRACTS.textileLimitOrderReactor}</ExtLink>
+            <ExtLink href={addressUrl(CONTRACTS.textileLimitOrderReactor)}>
+              <Addr value={CONTRACTS.textileLimitOrderReactor} prefix="LimitOrderReactor" />
+            </ExtLink>
           </Row>
           <Row k="Latest swap">
             <ReceiptSummary line={s?.latestTextileSwap ?? null} />
@@ -231,7 +284,7 @@ export function JudgeVerifier() {
               <span>CLI</span>Test the endpoints yourself
             </p>
             <h2 id="curl-title" className="mt-4 text-[clamp(28px,3.2vw,40px)]!">
-              Copy a command. <span className="muted">A 501 means not wired yet, by design.</span>
+              Copy a command. <span className="muted">402 asks for x402 payment; 403 and 429 are Self gate refusals.</span>
             </h2>
             <div className="mt-6 hidden max-w-[420px] rounded-2xl border border-band-line p-3 lg:block">
               <Illo label="Isometric: a scanner reads a ledger sheet and a check mark appears.">
@@ -241,12 +294,15 @@ export function JudgeVerifier() {
           </div>
           <ul className="grid min-w-0 gap-2">
             {curls.map((c) => (
-              <li key={c} className="flex min-w-0 items-center gap-2 rounded-xl border border-band-line bg-band-2 p-2 pl-4">
-                <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap text-band-ink [scrollbar-width:none]">
-                  <span className="text-band-ink-2">$ </span>
-                  {c}
-                </code>
-                <CopyButton value={c} className="border-band-line! text-band-ink! hover:bg-band!" />
+              <li key={c} className="flex min-w-0 items-center gap-2 rounded-xl border border-band-line bg-band-2 p-2 pl-1">
+                {/* Long commands scroll horizontally inside their own box instead of clipping under Copy. */}
+                <div className="curl-scroll min-w-0 flex-1 overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Command">
+                  <code className="block w-max py-2 pr-8 pl-3 font-mono text-[13px] leading-6 whitespace-pre text-band-ink">
+                    <span className="text-band-ink-2 select-none">$ </span>
+                    {c}
+                  </code>
+                </div>
+                <CopyButton value={c} className="shrink-0 border-band-line! text-band-ink! hover:bg-band!" />
               </li>
             ))}
           </ul>

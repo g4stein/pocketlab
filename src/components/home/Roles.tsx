@@ -44,11 +44,33 @@ export function Roles() {
   const [active, setActive] = useState(0);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
+  /**
+   * WAI-ARIA tabs pattern with automatic activation and roving tabIndex.
+   * The tabs stack vertically on wide screens and sit in a row below 1024px,
+   * so both arrow axes move focus. Home/End jump to the first/last tab.
+   */
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
-    const d = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key];
-    if (!d) return;
+    const last = ROLES.length - 1;
+    let next: number;
+    switch (e.key) {
+      case "ArrowRight":
+      case "ArrowDown":
+        next = i === last ? 0 : i + 1;
+        break;
+      case "ArrowLeft":
+      case "ArrowUp":
+        next = i === 0 ? last : i - 1;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = last;
+        break;
+      default:
+        return;
+    }
     e.preventDefault();
-    const next = (i + d + ROLES.length) % ROLES.length;
     setActive(next);
     refs.current[next]?.focus();
   };

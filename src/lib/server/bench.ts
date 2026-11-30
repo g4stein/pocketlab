@@ -31,20 +31,35 @@ function safeClipUrl(url: string): string | null {
   }
 }
 
-function toBenchRun(db: Database, c: QACase, run: TestRun, label: string): BenchRun {
+export interface BenchViewOptions {
+  /** Dev only: unfunded cases (no x402 funding receipt) show their clips without an unlock. */
+  unpaidUnlocked?: boolean;
+}
+
+export const LOCKED_FAILURE_LABEL = "Locked · unlock over x402";
+
+/** A run's clip and failure label are public once the buyer paid the x402 unlock for that order. */
+export function isCaseUnlocked(db: Database, c: QACase, opts: BenchViewOptions = {}): boolean {
+  if (opts.unpaidUnlocked && !c.fundingReceiptId) return true;
+  return db.receipts.some((r) => r.kind === "x402_unlock_received" && r.caseId === c.id && Boolean(r.txHash));
+}
+
+function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: BenchViewOptions): BenchRun {
   const sub = db.submissions
     .filter((s) => s.runId === run.id)
     .sort(byCreatedAt)
     .at(-1);
   const base = deviceFor(c);
+  const locked = Boolean(sub) && !isCaseUnlocked(db, c, opts);
   return {
     id: run.id,
     label,
     kind: run.kind,
     verdict: sub?.verdict ?? null,
-    clipUrl: sub ? safeClipUrl(sub.clipUrl) : null,
+    clipUrl: sub && !locked ? safeClipUrl(sub.clipUrl) : null,
+    locked,
     durationSec: sub?.clipDurationSec ?? 0,
-    failure: sub?.failure ?? null,
+    failure: sub?.failure ? { atSec: sub.failure.atSec, label: locked ? LOCKED_FAILURE_LABEL : sub.failure.label } : null,
     passAtSec: sub?.verdict === "pass" ? sub.clipDurationSec : null,
     device: {
       ...base,
@@ -65,6 +80,7 @@ function latestRun(db: Database, caseId: string, kind: TestRun["kind"]): TestRun
 const STEP_LABEL: Record<ReceiptEvent["kind"], string> = {
   buy_call: "PRE-FLIGHT",
   x402_payment_received: "X402",
+  x402_unlock_received: "X402 · UNLOCK",
   x402_payment_sent: "X402 · SENT",
   payout_transfer: "PAYOUT",
   textile_swap: "TEXTILE FX",
@@ -78,6 +94,7 @@ const STEP_LABEL: Record<ReceiptEvent["kind"], string> = {
 const TITLE: Record<ReceiptEvent["kind"], string> = {
   buy_call: "usebuy.ai pre-flight call",
   x402_payment_received: "Test commissioned over x402",
+  x402_unlock_received: "Recording unlocked over x402",
   x402_payment_sent: "x402 payment sent",
   payout_transfer: "Tester payout",
   textile_swap: "Textile FX conversion",
@@ -94,7 +111,7 @@ export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptL
     : null;
   return {
     id: r.id,
-    step: runLabel && (r.kind === "x402_payment_received" || r.kind === "payout_transfer")
+    step: runLabel && (r.kind === "x402_payment_received" || r.kind === "x402_unlock_received" || r.kind === "payout_transfer")
       ? `${STEP_LABEL[r.kind]} · ${runLabel}`
       : STEP_LABEL[r.kind],
     title: TITLE[r.kind],
@@ -110,7 +127,7 @@ export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptL
   };
 }
 
-export function listBenchCases(db: Database): BenchCase[] {
+export function listBenchCases(db: Database, opts: BenchViewOptions = {}): BenchCase[] {
   const originals = db.cases.filter((c) => !c.retestOfCaseId);
   return originals
     .map((c): BenchCase => {
@@ -143,8 +160,8 @@ export function listBenchCases(db: Database): BenchCase[] {
         device: deviceFor(c),
         rewardUsdt: c.rewardUsdt,
         status: retest?.status ?? c.status,
-        before: firstRun ? toBenchRun(db, c, firstRun, "RUN #01") : null,
-        after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02") : null,
+        before: firstRun ? toBenchRun(db, c, firstRun, "RUN #01", opts) : null,
+        after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02", opts) : null,
         receipts: revoke ? [...caseReceipts, toReceiptLine(revoke)] : caseReceipts,
         createdAt: c.createdAt,
       };

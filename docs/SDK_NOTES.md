@@ -281,3 +281,45 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 - Altana docs: https://docs.altana.network/llms-full.txt
 - Textile FX docs: https://fx-docs.textilecredit.com/ (`llms-full.txt`)
 - On-chain reads: https://forno.celo.org (chainId 42220)
+
+---
+
+## 9. Task 3 rails (live on Celo mainnet)
+
+Checked 2026-11-30. No mainnet transaction was sent while building or testing.
+
+### Endpoints
+
+| Route | What it does | Refusals |
+|---|---|---|
+| `POST /api/verify-tag` | `verifyTx` + raw suffix fallback on a mainnet hash; returns codes, `verdict`, `combinedAltana`, `sender`, Celoscan link | 400 bad hash · 404 `TX_NOT_FOUND` · 502 `RPC_ERROR` |
+| `GET /api/agent-card.json` | ERC-8004 `registration-v1` file + `x402` block (endpoints, accepts, PayTo, ids when set) | — |
+| `POST /api/self/test-gate` · `GET` | `verifyTesterAgentForJob` on job `gate-demo` (or `{"jobId"}`); GET = live log | 403 `UNVERIFIED_AGENT` · 429 `SYBIL_SHARED_HUMAN_LIMIT_EXCEEDED` |
+| `POST /api/x402/orders` | new case or `{retestOfCaseId}`; stored only after settlement, with the real tx hash | 400/404/409 before payment · 402 · 503 `CONFIG_REQUIRED` |
+| `POST /api/x402/results/[orderId]/unlock` | pays to reveal clip URL + timestamped report; free once unlocked | 404/409 before payment · 402 · 503 |
+| `POST /api/submissions` | Self-gated clip + verdict (multipart, or JSON with a Blob `clipUrl`) | 403/429 gate · 413 · 415 magic bytes |
+| `POST /api/uploads/token` | Vercel Blob client-upload token; `onBeforeGenerateToken` runs the Self gate | 403/429 gate · 503 without `BLOB_READ_WRITE_TOKEN` |
+| `GET /api/uploads/[id]` | local clip stream with HTTP Range (206/416) | 404 |
+
+### Decisions and quirks
+
+1. **x402: `@x402/core` directly, not `withX402`.** `withX402` (next 2.32.0, `index.js:342`) runs the handler *before* `processSettlement`, so the handler never sees the tx hash. `src/lib/x402-celo.ts` calls `processHTTPRequest` → `processSettlement` itself and persists the case with the settled hash before answering. A settle timeout is answered as indeterminate (504), never as success.
+2. **Accepted assets** (`X402_ASSETS`): USD₮ `0x4806…3D5e` (Tether USD / 1), USDC `0xcebA…118C` (**USDC / 2**), USA₮ `0xD2ab…F771` (Tether America USD / 1). All 6 decimals, EIP-3009. Each was matched against `GET https://api.x402.celo.org/supported`, on-chain `symbol/name/decimals`, and on-chain `DOMAIN_SEPARATOR()` (`npm run check:x402`). IDRX is not listed by the facilitator and is never offered.
+3. **Self gate** (`src/lib/self-gate.ts:130`): SDK `verify()` (signature recovery, replay, `isVerifiedAgent`, `isProofFresh`, provider, sybil limit) plus our own `hasHumanProof && isProofFresh` read, then the shared per-human first-attempt claim inside one store update. A signer that does not match `x-self-agent-address` is refused as tampered. `SELF_MAX_AGENTS_PER_HUMAN` below 2 is refused (0 zeroes the nullifier; 1 blocks the second agent).
+4. **Browsers cannot sign Self requests** (the key never leaves the agent; ethers stays server-side). `/tester` sends the unsigned manifest (a real, logged 403) and shows the `npm run tester:submit` command. Lanes A/B of the gate demo come from `npm run self:demo`.
+5. **Vercel caps request bodies at 4.5 MB** (20 MiB opt-in beta). Clips up to 25 MB go through Blob client uploads; `tester:submit` switches automatically above 4 MB.
+6. **Clip privacy:** `/api/cases` hides `clipUrl` and the failure label until an `x402_unlock_received` receipt with a tx hash exists for that order (dev-only unfunded cases are exempt).
+7. **ERC-8004 ABIs** come from the Sourcify-verified implementations behind the proxies (Identity `0x7274…9c02`, Reputation `0x16e0…dA34`); `giveFeedback(uint256,int128,uint8,string,string,string,string,bytes32)`.
+8. **forno caps `eth_getLogs` at 5,000 blocks**, so `check:8004` discovers ids via the Celo Blockscout logs API and confirms each with `ownerOf`.
+
+### Scripts (all `tsx --conditions=react-server`, read `.env.local`)
+
+| Command | Network effect |
+|---|---|
+| `npm test` | none (Node test runner; on-chain reads are injected test doubles) |
+| `npm run check:8004` | read-only |
+| `npm run check:x402` | read-only |
+| `npm run reputation -- --agent-id N --value V` | dry run; `--send` sends one tagged mainnet tx |
+| `npm run x402:buy -- …` | dry run; `--pay` pays from `BUYER_PRIVATE_KEY` |
+| `npm run self:demo` | none (signed HTTP requests only) |
+| `npm run tester:submit -- …` | uploads a clip (no tx) |

@@ -52,7 +52,7 @@ function Readout({ run, tone, reached, isPreview }: { run: BenchRun; tone: "fail
     ["Network", networkLabel(run.device.network)],
     ["Tester agentId", run.tester.selfAgentId ?? (isPreview ? "Preview" : "—")],
     ["Human nullifier", run.tester.humanNullifier ? truncateMiddle(run.tester.humanNullifier, 6, 4) : isPreview ? "Preview" : "—"],
-    ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : "scripted replay"}`],
+    ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : run.locked ? "locked until x402 unlock" : "scripted replay"}`],
   ];
   return (
     <dl className="hidden min-w-0 flex-1 flex-col gap-3 xl:flex">
@@ -113,6 +113,14 @@ export function PhoneViewport({
       : null;
   const reached = Boolean(marker && local >= marker.atSec);
   const color = tone === "fail" ? "var(--b-fail)" : "var(--b-accent)";
+  /*
+   * The master clock can run past a shorter clip (e.g. "Jump to failure" at 00:08.4
+   * on a 00:07.2 retest). Showing the clamped 00:07.2 above "Pass · 00:06.1" reads
+   * as a mismatch, so once this clip has ended we show "<marker> / <clip length>".
+   */
+  const pastEnd = Boolean(run) && duration > 0 && t > duration + 0.05;
+  const clockText = pastEnd && marker ? `${timecode(marker.atSec)} / ${timecode(duration)}` : timecode(local);
+  const clockColor = pastEnd && marker ? color : playing ? "var(--b-warn)" : "var(--band-ink)";
 
   return (
     <section aria-label={`${runLabel} · ${role}`} className="min-w-0">
@@ -122,8 +130,20 @@ export function PhoneViewport({
             <span aria-hidden className="dot" style={{ color }} />
             {runLabel}
           </div>
-          <div className="shrink-0 font-mono text-[13px] tabular-nums sm:text-[14px]" style={{ color: playing ? "var(--b-warn)" : "var(--band-ink)" }}>
-            {timecode(local)}
+          <div
+            className="shrink-0 font-mono text-[13px] whitespace-nowrap tabular-nums sm:text-[14px]"
+            style={{ color: clockColor }}
+            title={pastEnd ? `Clip ended at ${timecode(duration)}; master clock at ${timecode(t)}` : undefined}
+          >
+            {pastEnd && marker ? (
+              <>
+                {/* Phones: the two-column rig is too narrow for both values. */}
+                <span className="sm:hidden">{timecode(marker.atSec)}</span>
+                <span className="hidden sm:inline">{clockText}</span>
+              </>
+            ) : (
+              clockText
+            )}
           </div>
         </div>
         <div className="mt-1 font-mono text-[12px] leading-snug text-band-ink-2" style={{ color: reached ? color : undefined }}>
@@ -141,7 +161,9 @@ export function PhoneViewport({
               ) : run && replay ? (
                 <CheckoutReplay variant={replay} t={local} />
               ) : (
-                <div className="flex h-full items-center justify-center bg-band-2 p-3 text-center text-[13px] text-band-ink-2">{emptyText}</div>
+                <div className="flex h-full items-center justify-center bg-band-2 p-3 text-center text-[13px] text-band-ink-2">
+                  {run?.locked ? "Recording locked · the buyer unlocks it over x402" : emptyText}
+                </div>
               )}
             </div>
           </div>

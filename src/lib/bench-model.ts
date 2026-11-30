@@ -32,6 +32,8 @@ export interface BenchRun {
   verdict: "pass" | "fail" | "blocked" | null;
   /** https or same-origin clip. Null for the calibration preview (it uses the SVG replay). */
   clipUrl: string | null;
+  /** True when a recording exists but its clip and failure label wait for the buyer's x402 unlock. */
+  locked: boolean;
   durationSec: number;
   failure: { atSec: number; label: string } | null;
   /** When the task completed on a passing run (defaults to the clip end). */
@@ -111,6 +113,8 @@ export interface SystemStatus {
   selfNetwork: string;
   /** "unpaid-dev": POST /api/cases accepts unfunded cases (dev or POCKETLAB_ALLOW_UNPAID_CASES=1). */
   orderMode: "unpaid-dev" | "x402-required";
+  /** Celo x402 seller: configured when X402_API_KEY and PAYTO_ADDRESS are set. Prices in 6-decimal atomic units. */
+  x402: { configured: boolean; orderPriceAtomic: string; unlockPriceAtomic: string; assets: string[] };
   altana: AltanaSessionPublic | null;
   counts: { cases: number; runs: number; receipts: number; sybilChecks: number };
   latestTextileSwap: BenchReceiptLine | null;
@@ -122,13 +126,111 @@ export interface SystemStatus {
 /* API envelopes                                                               */
 /* -------------------------------------------------------------------------- */
 
+export type ApiErrorCode =
+  | "NOT_WIRED_YET"
+  | "BAD_REQUEST"
+  | "NOT_FOUND"
+  | "CONFLICT"
+  | "PAYLOAD_TOO_LARGE"
+  | "UNSUPPORTED_MEDIA_TYPE"
+  | "INTERNAL"
+  /** Missing server env (x402 key, PayTo, Blob token…). Nothing was charged or stored. */
+  | "CONFIG_REQUIRED"
+  /** The Celo RPC (or the Self registry read) failed; nothing was decided. */
+  | "RPC_ERROR"
+  | "TX_NOT_FOUND"
+  /** Self gate: missing/invalid signature, unregistered agent or stale human proof. */
+  | "UNVERIFIED_AGENT"
+  /** Self gate: a retest order may only be taken by the original tester's human. */
+  | "NOT_RETEST_TESTER"
+  /** Self gate: another agent of the same human already took this job's first attempt. */
+  | "SYBIL_SHARED_HUMAN_LIMIT_EXCEEDED"
+  | "RATE_LIMITED"
+  /** x402: payment missing, invalid or settlement failed. */
+  | "PAYMENT_REQUIRED"
+  | "PAYMENT_FAILED";
+
 export interface ApiError {
   ok: false;
-  code: "NOT_WIRED_YET" | "BAD_REQUEST" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "INTERNAL";
+  code: ApiErrorCode;
   message: string;
   endpoint?: string;
   plannedTask?: string;
   issues?: { path: string; message: string }[];
+  /** Live gate log entry for Self gate decisions. */
+  gate?: SybilLogPublic;
+  /** Settled tx hash, when funds moved but a later step failed. */
+  txHash?: string;
+  /** x402 402 body: the terms to pay (also in the PAYMENT-REQUIRED header). */
+  payment?: X402Terms;
+  /** CONFIG_REQUIRED: names of the missing env vars (never their values). */
+  missing?: string[];
+}
+
+export interface X402Terms {
+  x402Version: number;
+  network: string;
+  payTo: string;
+  accepts: { symbol: string; asset: string; decimals: number; amount: string; extra: { name: string; version: string } }[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Live rails (Task 3)                                                         */
+/* -------------------------------------------------------------------------- */
+
+export interface VerifyTagResponse {
+  ok: true;
+  hash: string;
+  chainId: number;
+  celoscanUrl: string;
+  verdict: "match" | "other_tags" | "untagged";
+  expectedTag: string;
+  codes: string[];
+  schemaId: number | null;
+  sender: string | null;
+  method: "verifyTx" | "raw_suffix" | "none";
+  credited: boolean;
+  from: string;
+  to: string | null;
+  receiptStatus: "success" | "reverted" | "pending";
+  blockNumber: string | null;
+  tagPresent: boolean;
+  combinedAltana: boolean;
+  lastCodeIsOurs: boolean;
+}
+
+/** A Self gate decision as shown publicly (nullifiers truncated). */
+export interface SybilLogPublic {
+  id: string;
+  at: string;
+  decision: string;
+  httpStatus: number;
+  jobId: string | null;
+  agentAddress: string | null;
+  selfAgentId: string | null;
+  /** First characters of the human nullifier, e.g. "1234567890…". Never the full value. */
+  nullifierPrefix: string | null;
+  /** For a 429: the agent that already holds this human's first-attempt slot. */
+  priorSelfAgentId: string | null;
+  priorAgentAddress: string | null;
+  reason: string | null;
+  codeRef: string;
+}
+
+export interface GateResponse {
+  ok: true;
+  decision: "allowed";
+  jobId: string;
+  isRetest: boolean;
+  agent: { address: string; selfAgentId: string; nullifierPrefix: string; agentCountForHuman: string };
+  gate: SybilLogPublic;
+}
+
+export interface GateLogResponse {
+  ok: true;
+  sybilLimit: number;
+  codeRef: string;
+  entries: SybilLogPublic[];
 }
 
 export interface CasesResponse {

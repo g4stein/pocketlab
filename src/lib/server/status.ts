@@ -2,9 +2,11 @@
 import "server-only";
 
 import type { AltanaSessionPublic, SystemStatus } from "@/lib/bench-model";
-import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, TOKENS } from "@/lib/celo-config";
+import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, TOKENS, X402_ASSETS } from "@/lib/celo-config";
 import { isAddress } from "@/lib/format";
 import { toReceiptLine } from "@/lib/server/bench";
+import { readSybilLimit } from "@/lib/server/self-config";
+import { publicX402Settings } from "@/lib/server/x402-env";
 import type { AltanaSessionState, Database } from "@/lib/store";
 
 const CONTRACT_LABELS: Record<string, string> = {
@@ -71,7 +73,18 @@ function toAltanaPublic(s: AltanaSessionState, db: Database, nowMs: number): Alt
   };
 }
 
-/** Until x402 lands (Task 3), unfunded cases are accepted only in dev or with an explicit flag. */
+function x402Status(): SystemStatus["x402"] {
+  const assets = X402_ASSETS.map((a) => a.displaySymbol);
+  try {
+    const p = publicX402Settings();
+    return { configured: p.configured, orderPriceAtomic: p.prices.orderAtomic, unlockPriceAtomic: p.prices.unlockAtomic, assets };
+  } catch {
+    // Invalid price env: report as not configured (the paid routes answer 503 CONFIG_REQUIRED).
+    return { configured: false, orderPriceAtomic: "0", unlockPriceAtomic: "0", assets };
+  }
+}
+
+/** Unfunded cases (POST /api/cases) are accepted only in dev or with an explicit flag; paid orders use /api/x402/orders. */
 export function unpaidCasesAllowed(): boolean {
   return process.env.NODE_ENV !== "production" || process.env.POCKETLAB_ALLOW_UNPAID_CASES === "1";
 }
@@ -79,7 +92,7 @@ export function unpaidCasesAllowed(): boolean {
 export function buildSystemStatus(db: Database, nowMs: number): SystemStatus {
   const agentWallet = envAddress("AGENT_WALLET_ADDRESS");
   const session = [...db.altanaSessions].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1);
-  const sybilRaw = Number.parseInt(env("SELF_MAX_AGENTS_PER_HUMAN") ?? "5", 10);
+  const sybil = readSybilLimit();
   const settled = [...db.receipts].filter((r) => r.txHash).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const swap = settled.filter((r) => r.kind === "textile_swap").at(-1);
   const payout = settled
@@ -93,9 +106,12 @@ export function buildSystemStatus(db: Database, nowMs: number): SystemStatus {
     payTo: envAddress("PAYTO_ADDRESS") ?? agentWallet,
     erc8004AgentId: envUint("ERC8004_AGENT_ID"),
     selfAgentId: envUint("SELF_AGENT_ID"),
-    sybilLimit: Number.isFinite(sybilRaw) && sybilRaw >= 1 ? sybilRaw : 5,
-    selfNetwork: env("SELF_NETWORK") ?? "mainnet",
+    // An invalid env value is reported as 0 so the UI shows the gate as misconfigured (the gate itself refuses to run).
+    sybilLimit: sybil.ok ? sybil.value : 0,
+    // The gate always verifies against the mainnet registry.
+    selfNetwork: "mainnet",
     orderMode: unpaidCasesAllowed() ? "unpaid-dev" : "x402-required",
+    x402: x402Status(),
     altana: session ? toAltanaPublic(session, db, nowMs) : null,
     counts: {
       cases: db.cases.length,

@@ -120,6 +120,53 @@
   --b-accent-ink: #7fe3d4;
   --b-fail: #ff7d6e;
   --b-warn: #f5a06b;
+  /* The band is dark in both themes, so native controls inside it (the case <select>
+     popup, scrollbars) must render with the dark OS palette even in light mode. */
+  color-scheme: dark;
+}
+
+/* Native form controls follow the page theme. Declared on html explicitly so the OS
+   <select> popup and <optgroup> headers pick the right palette before any CSS var resolves. */
+html[data-theme="light"] {
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* Options inherit the select's text colour; give them a matching surface so the popup
+   never renders light text on a light OS background (or dark on dark). */
+select option,
+select optgroup {
+  background-color: var(--card);
+  color: var(--ink);
+}
+.on-dark select option,
+.on-dark select optgroup {
+  background-color: var(--band-2);
+  color: var(--band-ink);
+}
+select optgroup {
+  font-weight: 600;
+}
+
+/* /verify curl boxes: thin visible scrollbar plus a fade on the right edge so a
+   clipped command reads as "scroll for more", never as a cut-off flag. */
+.curl-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--band-line) transparent;
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.curl-scroll:focus-visible {
+  outline: 2px solid var(--b-accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.curl-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.curl-scroll::-webkit-scrollbar-thumb {
+  background: var(--band-line);
+  border-radius: 999px;
 }
 
 @theme inline {
