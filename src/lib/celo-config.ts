@@ -1,0 +1,208 @@
+/**
+ * Celo Mainnet (42220) configuration for PocketLab.
+ *
+ * Every address below was checked on 2026-11-30 against at least two sources
+ * and confirmed to have contract code on Celo mainnet via forno.celo.org
+ * (`eth_getCode`). Token decimals/symbol/name were read on-chain with
+ * `decimals()`, `symbol()` and `name()`. See docs/SDK_NOTES.md §3 for the
+ * full source table.
+ *
+ * This module holds public constants only. It is safe to import from client
+ * components. Secrets live in env vars read by server-only modules.
+ */
+import { getAddress, stringToHex, type Address, type Hex } from "viem";
+import { celo } from "viem/chains";
+
+/* -------------------------------------------------------------------------- */
+/* Network                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export const CELO_CHAIN = celo;
+export const CELO_CHAIN_ID = 42220 as const;
+/** CAIP-2 network id used by x402 v2. */
+export const CELO_CAIP2 = "eip155:42220" as const;
+export const CELO_DEFAULT_RPC_URL = "https://forno.celo.org";
+export const CELO_EXPLORER_URL = "https://celoscan.io";
+
+/* -------------------------------------------------------------------------- */
+/* ERC-8021 attribution                                                        */
+/* -------------------------------------------------------------------------- */
+
+/** Loops-issued tag for this entry. Lowercase letters, digits, underscore, 1-32 chars. */
+const DEFAULT_ATTRIBUTION_TAG = "celo_66e4368ef8c6";
+const ATTRIBUTION_TAG_PATTERN = /^[a-z0-9_]{1,32}$/;
+
+/**
+ * Resolves the tag and refuses to continue if it is blank or malformed.
+ * An untagged mainnet transaction can never be credited later, so failing
+ * loudly at import time is the safe default.
+ */
+function resolveAttributionTag(): string {
+  const raw = process.env.CELO_ATTRIBUTION_TAG;
+  const tag = (raw ?? "").trim() || DEFAULT_ATTRIBUTION_TAG;
+  if (!ATTRIBUTION_TAG_PATTERN.test(tag)) {
+    throw new Error(
+      `CELO_ATTRIBUTION_TAG "${tag}" is invalid: expected 1-32 chars of a-z, 0-9, _`,
+    );
+  }
+  return tag;
+}
+
+export const CELO_ATTRIBUTION_TAG: string = resolveAttributionTag();
+
+/**
+ * ERC-8021 Schema 0 suffix for `celo_66e4368ef8c6`:
+ *   "celo_66e4368ef8c6" (17 bytes, hex) | 0x11 length | 0x00 schema | 16-byte 0x8021… marker.
+ * Verified equal to `toDataSuffix("celo_66e4368ef8c6")` from @celo/attribution-tags 0.7.0.
+ * Use only for non-viem senders. With viem, prefer `withAttribution(CELO_ATTRIBUTION_TAG)`.
+ */
+export const CELO_ATTRIBUTION_DATA_SUFFIX: Hex =
+  "0x63656c6f5f363665343336386566386336110080218021802180218021802180218021";
+
+if (
+  CELO_ATTRIBUTION_TAG === DEFAULT_ATTRIBUTION_TAG &&
+  !CELO_ATTRIBUTION_DATA_SUFFIX.startsWith(stringToHex(CELO_ATTRIBUTION_TAG))
+) {
+  throw new Error("CELO_ATTRIBUTION_DATA_SUFFIX does not encode CELO_ATTRIBUTION_TAG");
+}
+
+/** Throws unless `tag` is a non-blank, valid attribution code. Call before any send path. */
+export function assertAttributionTag(tag: string | undefined | null = CELO_ATTRIBUTION_TAG): string {
+  if (!tag || !tag.trim()) throw new Error("Attribution tag is blank; refusing to send");
+  if (!ATTRIBUTION_TAG_PATTERN.test(tag)) throw new Error(`Attribution tag "${tag}" is invalid`);
+  return tag;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Registries and protocol contracts                                           */
+/* -------------------------------------------------------------------------- */
+
+const a = (x: string): Address => getAddress(x);
+
+export const CONTRACTS = {
+  /** ERC-8004 Identity Registry. Sources: SKILL.md, docs.celo.org/build/agents/8004, @altananetwork/sdk ERC8004_ADDRESSES[42220]. */
+  erc8004IdentityRegistry: a("0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"),
+  /** ERC-8004 Reputation Registry. Source: docs.celo.org/build/agents/8004 (Celo Mainnet table). */
+  erc8004ReputationRegistry: a("0x8004BAa17C55a88189AE136b182e5fdA19dE9b63"),
+  /** Self Agent ID registry. Sources: docs.celo.org/build/agents/self-agent-id, @selfxyz/agent-sdk NETWORKS.mainnet. */
+  selfAgentRegistry: a("0xaC3DF9ABf80d0F5c020C06B04Cced27763355944"),
+  /** Textile FX LimitOrderReactor. Sources: Loops House track page, fx-docs.textilecredit.com. */
+  textileLimitOrderReactor: a("0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3"),
+  /** Altana KeyStore (session-key registry). Sources: @altananetwork/sdk CELO.keyStore, docs.altana.network (Sourcify-verified). */
+  altanaKeyStore: a("0x83b30935f36d6ccf9B1ec3b5E47F2866b97cd27c"),
+  /** Altana KeyStoreController. Source: @altananetwork/sdk CELO.keyStoreController, docs.altana.network. */
+  altanaKeyStoreController: a("0x47bA5fc2A5b0CcB24BA3fAC9D4B59400eE9fd1D6"),
+  /** Uniswap Permit2 (x402 permit2 rail for wFIAT / cNGN). Source: @altananetwork/sdk PERMIT2_ADDRESS, x402.celo.org/skill.md. */
+  permit2: a("0x000000000022D473030F116dDEE9F6B43aC78BA3"),
+} as const;
+
+/* -------------------------------------------------------------------------- */
+/* Tokens                                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type TokenSymbol = "USDT" | "cNGN" | "IDRX" | "wARS" | "wBRL" | "wMXN" | "wCOP";
+
+export interface TokenConfig {
+  symbol: TokenSymbol;
+  /** On-chain `symbol()` (USD₮ uses the ₮ glyph). */
+  displaySymbol: string;
+  address: Address;
+  decimals: number;
+  /** EIP-712 domain for x402 signing (`extra.name` / `extra.version`). Null where the facilitator does not list the token. */
+  x402: { name: string; version: string; transferMethod: "eip3009" | "permit2" } | null;
+  /** Fiat currency the token tracks (ISO 4217). */
+  fiat: "USD" | "NGN" | "IDR" | "ARS" | "BRL" | "MXN" | "COP";
+}
+
+/**
+ * Addresses: Loops House agents-open-for-business track page, cross-checked
+ * with fx-docs.textilecredit.com and x402.celo.org/skill.md.
+ * Decimals/symbol/name: read on-chain 2026-11-30.
+ * x402 domain + transfer method: x402.celo.org/skill.md asset table.
+ */
+export const TOKENS: Record<TokenSymbol, TokenConfig> = {
+  USDT: {
+    symbol: "USDT",
+    displaySymbol: "USD₮",
+    address: a("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e"),
+    decimals: 6,
+    x402: { name: "Tether USD", version: "1", transferMethod: "eip3009" },
+    fiat: "USD",
+  },
+  cNGN: {
+    symbol: "cNGN",
+    displaySymbol: "cNGN",
+    address: a("0xF6829D7393dAe24509eb1E52eE8e572e2E271a4f"),
+    decimals: 6,
+    // Permit2 without EIP-2612 gas sponsoring: first-time payers must approve Permit2 themselves.
+    x402: { name: "cNGN", version: "1", transferMethod: "permit2" },
+    fiat: "NGN",
+  },
+  IDRX: {
+    symbol: "IDRX",
+    displaySymbol: "IDRX",
+    address: a("0x18Bc5bcC660cf2B9cE3cd51a404aFe1a0cBD3C22"),
+    decimals: 2,
+    // Not in the Celo x402 facilitator's asset list: payouts only, via Textile + ERC-20 transfer.
+    x402: null,
+    fiat: "IDR",
+  },
+  wARS: {
+    symbol: "wARS",
+    displaySymbol: "wARS",
+    address: a("0x0DC4F92879B7670e5f4e4e6e3c801D229129D90D"),
+    decimals: 18,
+    x402: { name: "Peso Argentino", version: "1", transferMethod: "permit2" },
+    fiat: "ARS",
+  },
+  wBRL: {
+    symbol: "wBRL",
+    displaySymbol: "wBRL",
+    address: a("0xD76f5Faf6888e24D9F04Bf92a0c8B921FE4390e0"),
+    decimals: 18,
+    x402: { name: "Real Brasileño", version: "1", transferMethod: "permit2" },
+    fiat: "BRL",
+  },
+  wMXN: {
+    symbol: "wMXN",
+    displaySymbol: "wMXN",
+    address: a("0x337E7456B420bD3481e7FA61fA9850343d610d34"),
+    decimals: 18,
+    x402: { name: "Peso Mexicano", version: "1", transferMethod: "permit2" },
+    fiat: "MXN",
+  },
+  wCOP: {
+    symbol: "wCOP",
+    displaySymbol: "wCOP",
+    address: a("0x8a1D45e102e886510e891d2Ec656a708991e2D76"),
+    decimals: 18,
+    x402: { name: "Peso Colombiano", version: "1", transferMethod: "permit2" },
+    fiat: "COP",
+  },
+};
+
+/** Local stablecoins a tester may choose for payout (each converted from USD₮ via Textile FX RFQ v2). */
+export const PAYOUT_LOCAL_TOKENS = ["cNGN", "wBRL", "wARS", "wMXN", "wCOP", "IDRX"] as const satisfies readonly TokenSymbol[];
+
+/* -------------------------------------------------------------------------- */
+/* Off-chain services                                                           */
+/* -------------------------------------------------------------------------- */
+
+export const SERVICES = {
+  /** Celo native x402 facilitator (mainnet). Source: x402.celo.org/skill.md. */
+  x402FacilitatorUrl: "https://api.x402.celo.org",
+  /** Textile FX RFQ v2 base URL. Source: fx-docs.textilecredit.com. */
+  textileApiV2Url: "https://api.textilecredit.com/v2",
+  /** Altana relay (all mainnets). Source: @altananetwork/sdk RELAY_URL. */
+  altanaRelayUrl: "https://relay.altana.network",
+  /** Self Agent ID info API judges use: GET /api/agent/info/42220/<agentId>. Source: Loops track page. */
+  selfAgentApiUrl: "https://agent-api.self.xyz",
+} as const;
+
+export function selfAgentInfoUrl(agentId: bigint | number | string): string {
+  return `${SERVICES.selfAgentApiUrl}/api/agent/info/${CELO_CHAIN_ID}/${agentId}`;
+}
+
+export function celoscanTxUrl(hash: Hex): string {
+  return `${CELO_EXPLORER_URL}/tx/${hash}`;
+}
