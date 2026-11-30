@@ -6,8 +6,8 @@ import { useState, type ReactNode } from "react";
 import { JudgeIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
 import { useSystemStatus } from "@/components/status/StatusProvider";
-import { ApiNotice, CopyButton, PageHead, Status, TxRef } from "@/components/ui";
-import type { ApiError, BenchReceiptLine, VerifyTagResponse } from "@/lib/bench-model";
+import { ApiNotice, CopyButton, PageHead, ProofNote, Status, TxRef } from "@/components/ui";
+import type { AltanaProofPublic, ApiError, BenchReceiptLine, VerifyTagResponse } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useNow, useOrigin } from "@/lib/client/use-clock";
@@ -71,6 +71,26 @@ function ReceiptSummary({ line }: { line: BenchReceiptLine | null }) {
     <span className="flex flex-wrap items-center gap-2">
       {line.amount && <span>{formatToken(line.amount, line.token)}</span>}
       <TxRef hash={line.txHash} attributionVerified={line.attributionVerified} compact />
+      {line.to && (
+        <span className="text-ink-3">
+          → <ExtLink href={addressUrl(line.to)}>{truncateMiddle(line.to, 6, 4)}</ExtLink>
+        </span>
+      )}
+      {line.rampUrl && (
+        <a href={line.rampUrl} target="_blank" rel="noopener noreferrer" className="btn ghost btn-sm font-sans">
+          Cash out with Ripio
+          <ArrowUpRight size={12} aria-hidden />
+        </a>
+      )}
+    </span>
+  );
+}
+
+function ProofRow({ proof, empty }: { proof: AltanaProofPublic | null; empty: string }) {
+  if (!proof) return <span className="text-warn">{empty}</span>;
+  return (
+    <span className="block font-sans">
+      <ProofNote proof={proof} />
     </span>
   );
 }
@@ -176,6 +196,8 @@ export function JudgeVerifier() {
     `curl -s -X POST ${origin}/api/verify-tag -H 'content-type: application/json' -d '{"hash":"0x<celo-tx-hash>"}'`,
     `curl -s -X POST ${origin}/api/self/test-gate`,
     `curl -s ${origin}/api/self/test-gate`,
+    `curl -s -X POST ${origin}/api/altana/overcap`,
+    `curl -s -X POST ${origin}/api/textile/quote -H 'content-type: application/json' -d '{"to":"wBRL","amountUsdt":"2500000"}'`,
     ...(s?.selfAgentId ? [`curl -s ${selfAgentInfoUrl(s.selfAgentId)}`] : []),
   ];
 
@@ -244,7 +266,23 @@ export function JudgeVerifier() {
         </Cell>
 
         <Cell code="J5" title="Altana session" tone={altana?.status === "active" ? "ok" : altana ? "bad" : "warn"} stateText={altana ? altana.status : "No session"}>
-          <Row k="Spend cap">{usdtCap ? `${formatUnits(usdtCap.limit, 6)} USD₮ / ${usdtCap.period}` : NOT_SET}</Row>
+          <Row k="Wallet" copy={altana?.walletAddress}>
+            {altana ? <ExtLink href={addressUrl(altana.walletAddress)}><Addr value={altana.walletAddress} /></ExtLink> : NOT_SET}
+          </Row>
+          <Row k="Spend cap">
+            {usdtCap ? `${formatUnits(usdtCap.limit, 6)} USD₮ / ${usdtCap.period} · spent ${formatUnits(altana?.spentTodayUsdt ?? "0", 6)}` : NOT_SET}
+          </Row>
+          <Row k="Local caps">
+            {altana && altana.spendCaps.length > 1
+              ? altana.spendCaps
+                  .filter((c) => c !== usdtCap)
+                  .map((c) => {
+                    const t = Object.values(TOKENS).find((x) => x.address.toLowerCase() === c.token.toLowerCase());
+                    return t ? formatToken(c.limit, t.symbol, 0) : c.tokenLabel;
+                  })
+                  .join(" · ")
+              : NOT_SET}
+          </Row>
           <Row k="Allowlist">{altana?.allowlist.length ? altana.allowlist.map((a) => a.label).join(" · ") : NOT_SET}</Row>
           <Row k="Expiry">
             {altana ? `${new Date(altana.expiry * 1000).toISOString().replace(".000", "")}${now ? ` · ${countdown(altana.expiry - now / 1000)} left` : ""}` : NOT_SET}
@@ -255,8 +293,11 @@ export function JudgeVerifier() {
           <Row k="Revoke tx">
             <TxRef hash={altana?.revokeTxHash} compact />
           </Row>
+          <Row k="Over-cap">
+            <ProofRow proof={altana?.overCapProof ?? null} empty="No over-cap attempt recorded yet" />
+          </Row>
           <Row k="Post-revoke">
-            <span className="text-warn">Blocked-payment proof awaiting · Task 4</span>
+            <ProofRow proof={altana?.postRevokeProof ?? null} empty={altana?.status === "revoked" ? "Revoked · blocked-payment check not recorded yet" : "Session not revoked yet"} />
           </Row>
         </Cell>
 
@@ -265,6 +306,11 @@ export function JudgeVerifier() {
           <Row k="Reactor" copy={CONTRACTS.textileLimitOrderReactor}>
             <ExtLink href={addressUrl(CONTRACTS.textileLimitOrderReactor)}>
               <Addr value={CONTRACTS.textileLimitOrderReactor} prefix="LimitOrderReactor" />
+            </ExtLink>
+          </Row>
+          <Row k="Vault executor" copy={CONTRACTS.textileVaultOrderExecutor}>
+            <ExtLink href={addressUrl(CONTRACTS.textileVaultOrderExecutor)}>
+              <Addr value={CONTRACTS.textileVaultOrderExecutor} prefix="VaultOrderExecutor" />
             </ExtLink>
           </Row>
           <Row k="Latest swap">

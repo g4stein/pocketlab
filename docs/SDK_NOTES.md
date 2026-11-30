@@ -259,7 +259,7 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 10. **Altana session signer persistence.** If `sessionSigner` is omitted, the key exists only in memory and is lost on exit. Always generate it ourselves and pass `signerFromPrivateKey(ALTANA_SESSION_PRIVATE_KEY)`.
 11. **Altana ERC-8004 auto-registration is on by default.** It is an extra tx after the first admin action; its outcome is on `agentIdentities` / `agentIdentity`. Check it before calling `registerAgentIdentity` to avoid a second agent.
 12. **Textile attribution.** `includeAttribution: true` adds `textile_api` plus our account code. Indexers read only the **last** tag, so don't append a second suffix. Our plan: keep it off and let Altana's `execute` add `altana,celo_66e4368ef8c6`. Amounts are atomic-unit strings and rates are RAY (1e27) strings.
-13. **Vercel storage.** `src/lib/store.ts` writes to `/tmp` on Vercel. That storage is ephemeral and per instance: fine for demos, not durable. For real persistence, add a KV or Postgres adapter behind the same `StoreAdapter` interface.
+13. **Vercel storage.** Without `POCKETLAB_STATE_BLOB_TOKEN`, `src/lib/store.ts` writes to `/tmp` on Vercel (ephemeral, per instance). With it, state lives in a private Blob store (§10).
 14. **`tsc --noEmit` on a fresh clone** fails on `LayoutProps` until Next generates `.next/types`. The `typecheck` script runs `next typegen && tsc --noEmit`.
 15. **The Self SDK brings ethers v6.** Keep its imports in server-only modules (`import "server-only"`) so ethers never reaches the client bundle.
 
@@ -323,3 +323,42 @@ Checked 2026-11-30. No mainnet transaction was sent while building or testing.
 | `npm run x402:buy -- …` | dry run; `--pay` pays from `BUYER_PRIVATE_KEY` |
 | `npm run self:demo` | none (signed HTTP requests only) |
 | `npm run tester:submit -- …` | uploads a clip (no tx) |
+
+---
+
+## 10. Task 4 rails (Altana session key, Textile FX corridors, durable state)
+
+Checked 2026-11-30 against `@altananetwork/sdk` 1.2.0 `.d.ts`/`errors.js`, Porto `viem/Key.js`, `https://api.textilecredit.com/v2/openapi.json`, the Textile llms-full docs and `@vercel/blob` 2.9.0. No mainnet transaction was sent; tests inject every RPC, relay, Textile and Blob call.
+
+### Endpoints
+
+| Route | Auth | What it does |
+|---|---|---|
+| `POST /api/altana/overcap` (aliases `over-cap`, `blocked-payment`) | public | Relay simulation (`quoteExecute`) of a USD₮ self-transfer the session must not make: cap + 1 USD₮ while armed, 1 USD₮ once revoked/expired. Stores and returns the refusal (`OVER_CAP_REVERT` / `SESSION_REVOKED` / `SESSION_EXPIRED`), labelled "relay simulation refused · no tx sent". One fresh simulation per minute; the stored proof is served in between. |
+| `POST /api/altana/revoke` | bearer | `{revokeTxHash}`: receipt success, credited to the agent wallet, tagged `altana,<tag>`, and `accountHasKey` false, then saved. `{execute:true}`: local dev only (never Vercel/production). |
+| `POST /api/altana/payout` | bearer | Scoped ERC-20 payout (`executeScopedTokenPayout`). |
+| `POST /api/textile/quote` | public | Keyless `POST /v2/rfq/preview`, `includeAttribution:false`. Rate from the quoted amounts, expected output, corridor metadata, Ripio link (LatAm, when an address is given). 15 s cache. 502/503 on outages; never invented. |
+| `POST /api/textile/settle` | bearer + `TEXTILE_API_KEY` | Firm quote → Altana `[approve(spender,0)?, approve(spender,takerPays), swap]` → Altana `transfer` to the tester. 503 `CONFIG_REQUIRED` without the key. |
+| `POST /api/admin/sync` | bearer | Owner scripts push receipts, the session and proofs. Every hash is re-checked on Celo (success, credited sender, tag, matching `Transfer` logs; session key presence via `accountHasKey`). Attribution fields come from the chain, not the caller. |
+
+### Findings
+
+1. **RFQ v2 does not use Permit2.** Approve `takerPays` of USD₮ to `quote.spender` (LimitOrderReactor, or **VaultOrderExecutor `0x01b0…42e2`** for vault fills), then send `transactions.swap` as returned. Permit2 stays on the allowlist, scoped to `approve(address,address,uint160,uint48)` only.
+2. **Session policy** (`src/lib/altana-policy.ts`): `transfer` on USD₮ and every local token, `approve` on USD₮ only, Permit2 `approve`, the two Textile spenders by target. Porto turns `signature` strings into selectors (`AbiFunction.getSelector`). A token without a spend cap is refused outright (`NoSpendPermissions`), so all six local tokens get a cap (live preview × 1.25; documented fallback bounds on `no_quote`).
+3. **Refusals never reach the chain.** The relay simulates and refuses: `spend_limit_exceeded` (`ExceededSpendLimit` `0x9054c912`, `NoSpendPermissions` `0x5ee7e5b1`), `call_not_permitted` (`KeyDoesNotExist()` after a revoke, else an allowlist miss), `session_expired` (the SDK checks expiry before calling the relay). So the evidence is the refusal, never a tx hash.
+4. **Two executes per corridor payout.** Altana tags only the last call with data, so the swap and the payout each get their own tagged tx.
+5. **Keyless firm quotes.** `takerProof` is signed by the taker. For our EIP-7702 wallet that is the admin key (EOA address = wallet), so keyless settlement runs only from `scripts/textile-payout.ts`, locally. Sent only after `401 proof_of_control_required`. EIP-712 by default, `--eip191` for the documented text form. **Unverified:** that Textile accepts an EOA signature for a 7702-delegated address (docs: ecrecover for EOAs, 1271 for smart accounts).
+6. **KeyStore registration fee.** A dry-run grant from an unfunded wallet was quoted as "needs about 18.84 CELO" (registration value ≈ 9.42 CELO) on the first admin action. Fund the wallet with CELO before `altana:setup -- --send`.
+7. **Durable state.** `BlobAdapter` → `state/pocketlab.json` in a **private** store (`POCKETLAB_STATE_BLOB_TOKEN`, refused if equal to the public clip token). `get(..., {access:"private", useCache:false})`, `put(..., {ifMatch: etag})` (create-only when absent). `Store.update` re-runs the change on `BlobPreconditionFailedError` up to 3 times. `data/verified-mainnet.json` (committed, empty) is merged read-only into every read.
+8. **ESM.** `@altananetwork/sdk` exports only an `import` condition, so `package.json` now has `"type": "module"` (tsx scripts and tests load it as ESM).
+
+### Scripts
+
+| Command | Network effect |
+|---|---|
+| `npm run altana:setup` | dry run: live Textile previews + relay grant quote. `--send` grants (one tagged tx) and verifies the tag; `--sync` pushes to `POCKETLAB_URL`. |
+| `npm run altana:overcap` | relay simulation only. `--send` calls `execute` (the relay still refuses; recipient is the wallet itself). |
+| `npm run altana:revoke` | dry run: relay quote. `--send` revokes (one tagged tx), checks `accountHasKey` = false, runs the post-revoke payment check and prints the evidence block. |
+| `npm run textile:payout -- --to wBRL --amount 2.50 --recipient 0x…` | dry run: keyless preview. `--send` settles (two tagged txs). |
+
+`npm run self:demo` needs no sync: it calls the deployment, which writes its gate log to the private store itself.

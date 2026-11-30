@@ -5,11 +5,13 @@ import { useState } from "react";
 
 import { GuardrailIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
-import { ApiNotice, CardHead, Status, TxRef } from "@/components/ui";
-import type { AltanaSessionPublic, ApiError } from "@/lib/bench-model";
+import { ApiNotice, CardHead, ProofNote, Status, TxRef } from "@/components/ui";
+import { useSystemStatus } from "@/components/status/StatusProvider";
+import type { AltanaOverCapResponse, AltanaProofPublic, AltanaSessionPublic, ApiError } from "@/lib/bench-model";
 import { postJson } from "@/lib/client/api";
 import { useClockEpoch, useNow } from "@/lib/client/use-clock";
-import { countdown, formatUnits } from "@/lib/format";
+import { TOKENS } from "@/lib/celo-config";
+import { addressUrl, countdown, formatToken, formatUnits, truncateMiddle } from "@/lib/format";
 
 /** Calibration values. Labeled "simulated" everywhere they appear. */
 const PREVIEW = {
@@ -32,6 +34,8 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
   const [attempt, setAttempt] = useState(BigInt(0));
   const [notice, setNotice] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [liveProof, setLiveProof] = useState<{ proof: AltanaProofPublic; fresh: boolean } | null>(null);
+  const { refresh } = useSystemStatus();
 
   const isPreview = mode === "preview";
   const usdtCap = session?.spendCaps.find((c) => c.tokenLabel === "USD₮");
@@ -45,22 +49,31 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
   const headroom = cap > spent ? cap - spent : BigInt(0);
   const pct = (v: bigint) => (cap > BigInt(0) ? Math.min(1, Number((v * BigInt(10000)) / cap) / 10000) : 0);
 
-  async function live(action: "revoke" | "over-cap" | "blocked-payment") {
+  /** Live: the server asks the Altana relay to simulate the payment. Nothing is broadcast. */
+  async function live(action: "overcap" | "blocked-payment") {
     setBusy(true);
-    const r = await postJson(`/api/altana/${action}`);
+    const r = await postJson<AltanaOverCapResponse>(`/api/altana/${action}`);
     setBusy(false);
-    setNotice(r.ok ? null : r.error);
+    if (r.ok) {
+      setNotice(null);
+      setLiveProof({ proof: r.data.proof, fresh: r.data.freshness === "fresh" });
+      if (r.data.freshness === "fresh") refresh();
+    } else {
+      setNotice(r.error);
+      if (r.error.proof) setLiveProof({ proof: r.error.proof, fresh: true });
+    }
   }
 
   function overCap() {
     setNotice(null);
-    if (!isPreview) return void live("over-cap");
+    if (!isPreview) return void live("overcap");
     setAttempt(PREVIEW.overCapAttemptAtomic);
     setSimEvent({ text: `Reverted: ${fmt(PREVIEW.overCapAttemptAtomic)} USD₮ is over the ${fmt(headroom)} USD₮ headroom. Simulated.` });
   }
   function revoke() {
     setNotice(null);
-    if (!isPreview) return void live("revoke");
+    // Live revokes never run from this page: the owner script sends the tx and the server verifies it.
+    if (!isPreview) return;
     setSimRevoked(true);
     setGuardOpen(false);
     setAttempt(BigInt(0));
@@ -101,7 +114,7 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
           <div className="grid min-w-0 gap-6">
             {noSession ? (
               <p className="rounded-xl border border-dashed border-line-2 p-4 text-[15px] text-ink-2">
-                No Altana session is stored yet. The grant script (Task 4) records its public key, cap, allowlist and expiry here.
+                No Altana session is stored yet. <code className="font-mono text-[13px]">npm run altana:setup -- --send --sync</code> records its public key, caps, allowlist and expiry here.
               </p>
             ) : (
               <div className="is-live">
@@ -160,9 +173,32 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
                 {simEvent.text}
               </p>
             )}
-            {notice && <ApiNotice error={notice} />}
+            {notice && !(liveProof && notice.proof) && <ApiNotice error={notice} />}
+            {!isPreview && liveProof && <ProofNote proof={liveProof.proof} fresh={liveProof.fresh} />}
+            {!isPreview && !liveProof && session?.overCapProof && <ProofNote proof={session.overCapProof} />}
+            {!isPreview && !liveProof && session?.postRevokeProof && <ProofNote proof={session.postRevokeProof} />}
             {!isPreview && session && (
               <dl className="grid gap-2 text-[14px]">
+                <div className="flex flex-wrap items-center gap-3">
+                  <dt className="label w-20">Wallet</dt>
+                  <dd>
+                    <a href={addressUrl(session.walletAddress) ?? undefined} target="_blank" rel="noopener noreferrer" className="font-mono text-[13px] underline decoration-line-2 underline-offset-3">
+                      {truncateMiddle(session.walletAddress, 6, 4)}
+                    </a>
+                  </dd>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <dt className="label w-20">Caps</dt>
+                  <dd className="min-w-0 flex-1 font-mono text-[12px] text-ink-2">
+                    {session.spendCaps
+                      .map((c) => {
+                        const t = Object.values(TOKENS).find((x) => x.address.toLowerCase() === c.token.toLowerCase());
+                        return t ? formatToken(c.limit, t.symbol, t.decimals > 2 ? 2 : 0) : `${c.tokenLabel} ${c.limit}`;
+                      })
+                      .join(" · ")}{" "}
+                    / {session.spendCaps[0]?.period ?? "day"}
+                  </dd>
+                </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <dt className="label w-20">Grant tx</dt>
                   <dd>
@@ -185,12 +221,12 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
             <div className="relative h-36 overflow-hidden rounded-xl">
               <button
                 type="button"
-                disabled={!guardOpen || revoked || busy}
+                disabled={!guardOpen || revoked || busy || !isPreview}
                 onClick={revoke}
                 className="btn danger h-full! w-full flex-col gap-2! rounded-xl! whitespace-normal disabled:opacity-60"
               >
                 <Power size={22} aria-hidden />
-                {revoked ? "Revoked" : "Revoke Altana session"}
+                {revoked ? "Revoked" : isPreview ? "Revoke Altana session" : "Revoke from owner script"}
               </button>
               <button
                 type="button"
@@ -205,7 +241,17 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
               </button>
             </div>
             <p className="text-[13px] leading-snug text-ink-2">
-              {isPreview ? "Preview: runs in your browser. No transaction is sent." : "Live: revoke needs the owner key and an admin token, so it runs from a local script, never this page."}
+              {isPreview ? (
+                "Preview: runs in your browser. No transaction is sent."
+              ) : revoked ? (
+                <>
+                  Revoked onchain in <TxRef hash={session?.revokeTxHash} compact />
+                </>
+              ) : (
+                <>
+                  Live: the revoke needs the owner key, so it runs from <code className="font-mono text-[12px]">npm run altana:revoke -- --send --sync</code>. The server checks the tx on Celo before showing it.
+                </>
+              )}
             </p>
           </div>
         </div>

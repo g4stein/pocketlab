@@ -1,17 +1,18 @@
 "use client";
 
-import { Upload } from "lucide-react";
+import { ArrowUpRight, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { TesterIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
 import { ApiNotice, CardHead, PageHead, Segmented, SourceBadge, Status } from "@/components/ui";
-import type { ApiError, BenchCase } from "@/lib/bench-model";
+import type { ApiError, BenchCase, TextileQuoteResponse } from "@/lib/bench-model";
 import { PAYOUT_LOCAL_TOKENS, TOKENS, type TokenSymbol } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useCases } from "@/lib/client/use-cases";
 import { formatToken, isAddress, networkLabel, timecode, viewportLabel } from "@/lib/format";
 import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
+import { isRipioToken } from "@/lib/ripio";
 import { MAX_CLIP_BYTES } from "@/lib/video";
 
 async function sha256Hex(file: File): Promise<string> {
@@ -63,6 +64,35 @@ function SelfBadge({ preview }: { preview: boolean }) {
   );
 }
 
+function QuoteView({ q }: { q: TextileQuoteResponse }) {
+  const to = q.corridor.to;
+  if (q.status !== "preview" || !q.buyAmount) {
+    return (
+      <span className="text-[15px] text-warn">
+        No Textile FX liquidity for this size right now ({q.noQuoteReason ?? "no_quote"}).{q.retryAfterMs ? ` Try again in ${Math.ceil(q.retryAfterMs / 1000)} s.` : ""}
+      </span>
+    );
+  }
+  return (
+    <div className="grid gap-2 text-[15px]">
+      <span>
+        {formatToken(q.sellAmount)} → <strong className="font-medium">≈ {formatToken(q.buyAmount, to, TOKENS[to].decimals > 2 ? 2 : 0)}</strong>
+      </span>
+      <span className="font-mono text-[12px] text-ink-2">
+        1 USD₮ = {q.rate} {q.corridor.toDisplay} · fee {q.feeAmount ? formatToken(q.feeAmount, "USDT", 4) : "—"} · Textile FX RFQ v2 preview, indicative
+      </span>
+      {isRipioToken(to) &&
+        (q.ripioUrl ? (
+          <a href={q.ripioUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[13px] text-accent-ink underline underline-offset-3">
+            Ripio ramp preview · cash out {q.corridor.toDisplay} <ArrowUpRight size={12} aria-hidden />
+          </a>
+        ) : (
+          <span className="text-[13px] text-ink-3">Add your payout address to build the Ripio cash-out link.</span>
+        ))}
+    </div>
+  );
+}
+
 type Slip = { kind: "preview"; lines: [string, string][] } | { kind: "error"; error: ApiError; command?: string };
 
 export function TesterDesk() {
@@ -80,7 +110,7 @@ export function TesterDesk() {
   const [failLabel, setFailLabel] = useState("");
   const [token, setToken] = useState<TokenSymbol>("USDT");
   const [payoutAddress, setPayoutAddress] = useState("");
-  const [quote, setQuote] = useState<{ token: TokenSymbol; state: "loading" | ApiError } | null>(null);
+  const [quote, setQuote] = useState<{ token: TokenSymbol; state: "loading" | ApiError | TextileQuoteResponse } | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
   const [busy, setBusy] = useState(false);
   const urlRef = useRef<string | null>(null);
@@ -112,14 +142,16 @@ export function TesterDesk() {
     setClip({ url, name: file.name, size: file.size, file });
   }
 
-  async function pickToken(t: TokenSymbol) {
+  /** Live Textile FX RFQ v2 preview (keyless, indicative; nothing is reserved). */
+  async function pickToken(t: TokenSymbol, address: string = payoutAddress) {
     setToken(t);
     if (t === "USDT") return setQuote(null);
     setQuote({ token: t, state: "loading" });
-    const r = await postJson("/api/textile/quote", { to: t, amountUsdt: bounty.rewardUsdt });
-    setQuote((q) => (q && q.token === t ? { token: t, state: r.ok ? { ok: false, code: "INTERNAL", message: "Unexpected quote response" } : r.error } : q));
+    const r = await postJson<TextileQuoteResponse>("/api/textile/quote", { to: t, amountUsdt: bounty.rewardUsdt, ...(isAddress(address) ? { address } : {}) });
+    setQuote((q) => (q && q.token === t ? { token: t, state: r.ok ? r.data : r.error } : q));
   }
 
+  const qs = quote && quote.token === token ? quote.state : null;
   const maxT = duration ?? 60;
   const addressOk = isAddress(payoutAddress);
   const canSubmit = Boolean(clip) && (outcome === "pass" || failLabel.trim().length > 0) && (isPreview || addressOk);
@@ -346,10 +378,12 @@ export function TesterDesk() {
               </div>
               {token === "USDT" ? (
                 <span className="text-[15px]">{formatToken(bounty.rewardUsdt)}, paid as USD₮ with no conversion.</span>
-              ) : quote?.state === "loading" ? (
+              ) : qs === "loading" ? (
                 <span className="text-[15px] text-warn">Requesting a quote…</span>
-              ) : quote && quote.token === token ? (
-                <ApiNotice error={quote.state} />
+              ) : qs && qs.ok ? (
+                <QuoteView q={qs} />
+              ) : qs ? (
+                <ApiNotice error={qs} />
               ) : null}
             </div>
             <label className="mt-4 grid gap-2">
@@ -357,7 +391,12 @@ export function TesterDesk() {
               <input
                 className="field field-mono"
                 value={payoutAddress}
-                onChange={(e) => setPayoutAddress(e.target.value.trim())}
+                onChange={(e) => {
+                  const v = e.target.value.trim();
+                  setPayoutAddress(v);
+                  // A valid address lets the quote carry a real Ripio ramp link for LatAm corridors.
+                  if (isAddress(v) && token !== "USDT" && isRipioToken(token)) void pickToken(token, v);
+                }}
                 placeholder="0x…"
                 spellCheck={false}
                 autoComplete="off"

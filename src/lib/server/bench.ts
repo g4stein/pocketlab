@@ -123,6 +123,7 @@ export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptL
     attributionCodes: r.attributionCodes,
     status: r.txHash ? "settled" : "awaiting",
     rampUrl,
+    to: (r.kind === "textile_swap" ? r.meta?.recipient : r.to) ?? r.to ?? null,
     createdAt: r.createdAt,
   };
 }

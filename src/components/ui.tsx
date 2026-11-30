@@ -3,8 +3,8 @@
 import { ArrowUpRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import type { ApiError } from "@/lib/bench-model";
-import { truncateMiddle, txUrl } from "@/lib/format";
+import type { AltanaProofPublic, ApiError } from "@/lib/bench-model";
+import { formatToken, truncateMiddle, txUrl } from "@/lib/format";
 
 export type Tone = "neutral" | "live" | "fail" | "warn" | "idle";
 
@@ -220,5 +220,58 @@ export function PageHead({ no, kicker, title, muted, sub, aside }: { no: string;
       </div>
       <p className="sub">{sub}</p>
     </header>
+  );
+}
+
+const PROOF_TITLE: Record<AltanaProofPublic["code"], string> = {
+  OVER_CAP_REVERT: "Over-cap payment refused",
+  ALLOWLIST_REVERT: "Off-allowlist call refused",
+  SESSION_REVOKED: "Payment refused: session revoked",
+  SESSION_EXPIRED: "Payment refused: session expired",
+  RELAY_ERROR: "Relay error",
+};
+
+/** Relay-simulation evidence that the session key was stopped. Never shows a tx hash: none exists. */
+export function ProofNote({ proof, fresh }: { proof: AltanaProofPublic; fresh?: boolean }) {
+  return (
+    <div role="status" className="rounded-xl border border-fail/40 bg-fail-tint px-4 py-3 text-[14px] leading-relaxed text-ink">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="label text-fail!">
+          {proof.code} · {PROOF_TITLE[proof.code]}
+        </span>
+        <span className="font-mono text-[11px] tracking-[0.02em] text-ink-3 uppercase">{proof.label}</span>
+      </div>
+      <dl className="mt-2 grid gap-1 font-mono text-[12px] text-ink-2">
+        <div>
+          <dt className="inline text-ink-3">attempted </dt>
+          <dd className="inline">{formatToken(proof.attemptedAmount, proof.token)}</dd>
+          {proof.headroom !== null && (
+            <>
+              <dt className="inline text-ink-3"> · headroom </dt>
+              <dd className="inline">{formatToken(proof.headroom, proof.token)}</dd>
+            </>
+          )}
+        </div>
+        <div>
+          <dt className="inline text-ink-3">altana </dt>
+          <dd className="inline">{proof.altanaCode}</dd>
+          {proof.revertName && <dd className="inline"> · {proof.revertName}</dd>}
+          {proof.selector && <dd className="inline"> ({proof.selector})</dd>}
+        </div>
+        {proof.relayMessage && (
+          <div className="truncate" title={proof.relayMessage}>
+            <dt className="inline text-ink-3">relay </dt>
+            <dd className="inline">{proof.relayMessage}</dd>
+          </div>
+        )}
+        <div>
+          <dt className="inline text-ink-3">at </dt>
+          <dd className="inline">
+            {proof.createdAt.replace("T", " ").slice(0, 19)} UTC · {proof.source === "server" ? "server" : "owner script"}
+            {fresh === false ? " · cached" : ""}
+          </dd>
+        </div>
+      </dl>
+    </div>
   );
 }
