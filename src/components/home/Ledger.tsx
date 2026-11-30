@@ -7,7 +7,7 @@ import { Status, TxRef } from "@/components/ui";
 import type { BenchCase, BenchReceiptLine } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG } from "@/lib/celo-config";
 import { useNow } from "@/lib/client/use-clock";
-import { formatToken } from "@/lib/format";
+import { addressUrl, formatToken, truncateMiddle } from "@/lib/format";
 
 const REREAD_MS = 20_000;
 
@@ -31,6 +31,12 @@ function Row({ line, now }: { line: BenchReceiptLine; now: number }) {
           <span className="min-w-0">
             <span className="block text-ink">{line.step}</span>
             <span className="mt-0.5 block font-sans text-[13px] text-ink-2">{line.title}</span>
+            {line.txHash && line.detail && <span className="mt-0.5 block font-sans text-[12px] text-ink-3">{line.detail}</span>}
+            {line.txHash && line.to && (line.step.startsWith("PAYOUT") || line.step.startsWith("TEXTILE")) && (
+              <a href={addressUrl(line.to) ?? undefined} target="_blank" rel="noopener noreferrer" className="mt-0.5 block font-mono text-[12px] text-ink-3 underline decoration-line-2 underline-offset-3">
+                to {truncateMiddle(line.to, 6, 4)}
+              </a>
+            )}
             {line.rampUrl ? (
               <a href={line.rampUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 font-sans text-[13px] text-accent-ink underline underline-offset-3">
                 Cash out with Ripio <ArrowUpRight size={12} aria-hidden />
