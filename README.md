@@ -1,1 +1,107 @@
 # PocketLab
+
+Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A buyer agent pays over x402 to have a Self-verified human test one release URL and one user task on a real phone. The buyer then pays again to unlock the clip and the timestamped failure report, and can order a post-fix retest from the same tester. Testers are paid in USD₮ or a local stablecoin through Textile FX.
+
+- **Live app:** https://pocketlab-eight.vercel.app
+- **Agent card:** `/.well-known/agent-card.json`, also served at `/api/agent-card.json` (ERC-8004 `registration-v1`, x402 block, `attributionTag: "celo_66e4368ef8c6"`)
+- **Judge view:** `/verify`
+
+Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x402/*`, `@selfxyz/agent-sdk`, `@celo/attribution-tags`, `@vercel/blob`. SDK details and verified addresses are in [`docs/SDK_NOTES.md`](docs/SDK_NOTES.md). Public constants (chain, addresses, token decimals) are in [`src/lib/celo-config.ts`](src/lib/celo-config.ts).
+
+## Architecture and mainnet rails
+
+- **ERC-8021 attribution.** Every PocketLab-initiated transaction carries `celo_66e4368ef8c6`. Transactions sent through Altana carry the merged tag `altana,celo_66e4368ef8c6`. `POST /api/verify-tag` decodes the tag of any Celo transaction hash.
+- **Altana smart agentic wallet (EIP-7702).** One address serves as agent wallet, ERC-8004 owner and x402 PayTo. The server acts only through a session key that the chain limits:
+  - **Spend caps:** per-period caps on USD₮ and on each local token (cNGN, wBRL, wARS, wMXN, wCOP, IDRX).
+  - **Contract allowlist:** `transfer` on the payout tokens, `approve` on USD₮, Permit2 `approve`, and the Textile LimitOrderReactor and VaultOrderExecutor.
+  - **Expiry:** explicit.
+  - **Revoke:** one transaction.
+  - **No native CELO:** session calls never carry it.
+  - **Refusal evidence:** over-cap and post-revoke attempts are refused by the relay's simulation. The refusal is stored as "relay simulation refused · no tx sent".
+  - **Admin key:** it never runs on Vercel. `getAltanaAdminClient` throws when `VERCEL` is set.
+- **x402 v2 paid routes.** `POST /api/x402/orders` and `POST /api/x402/results/[orderId]/unlock` are served through Celo's native facilitator. They accept USD₮, USDC and USA₮ (6 decimals, EIP-3009). A case is stored only after settlement, with the settled tx hash.
+- **Self Agent ID Sybil gate.** Tester requests must be signed by a Self-registered agent. `SELF_MAX_AGENTS_PER_HUMAN` must be between `2` and `100`. One first-attempt reward is allowed per human nullifier. Responses: `200` allowed, `403` unverified agent, `429` the same human's other agent already took the job.
+- **Textile FX RFQ v2.**
+  - USD₮ is converted to cNGN, wARS, wBRL, wMXN, wCOP or IDRX.
+  - Requests always send `includeAttribution: false`, so Altana's tag is the only one on the swap.
+  - `POST /api/textile/quote` uses the keyless `/rfq/preview`.
+  - Settlement needs `TEXTILE_API_KEY` on the server. Without the key, `npm run textile:payout` settles from your machine with a TakerControl proof signed by the local admin key (EIP-712, or `--eip191`).
+  - LatAm payouts get a Ripio ramp link.
+- **Storage, split across two Vercel Blob stores:**
+  - **Private state store** (`POCKETLAB_STATE_BLOB_TOKEN`): holds the app state as `state/pocketlab.json`. Writes are ETag-guarded with up to 3 retries.
+  - **Public clip store** (`BLOB_READ_WRITE_TOKEN`): holds the tester recordings.
+  - The two tokens must differ.
+  - Without the state token, state is written to `.data/` locally, or to ephemeral `/tmp` on Vercel.
+  - `data/verified-mainnet.json` is an optional committed ledger (empty by default) merged into every read.
+
+## Local setup
+
+```bash
+npm ci
+cp .env.example .env.local   # fill in; .env.local is git-ignored
+npm run dev
+```
+
+[`.env.example`](.env.example) documents every variable. All of them are server-only; never prefix a secret with `NEXT_PUBLIC_`.
+
+- **Local only, never on Vercel:**
+  - `AGENT_PRIVATE_KEY` (Altana admin key)
+  - `BUYER_PRIVATE_KEY`
+  - `SELF_TESTER_A_KEY` and `SELF_TESTER_B_KEY`
+- **On Vercel:**
+  - `AGENT_WALLET_ADDRESS`
+  - `ALTANA_SESSION_PRIVATE_KEY` (printed once by `altana:setup`)
+  - `POCKETLAB_ADMIN_TOKEN` (32+ chars)
+  - `POCKETLAB_STATE_BLOB_TOKEN` and `BLOB_READ_WRITE_TOKEN`
+  - `X402_API_KEY` and `PAYTO_ADDRESS`
+  - optionally `TEXTILE_API_KEY`
+
+### Scripts (`package.json`)
+
+| Command | What it does |
+|---|---|
+| `npm run dev` / `build` / `start` | Next.js dev server, production build, production server |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `next typegen && tsc --noEmit` |
+| `npm test` | Node test runner on `tests/**/*.test.ts` (in-memory store) |
+| `npm run check:8004` | Read-only ERC-8004 identity check |
+| `npm run check:x402` | Read-only check of the facilitator's supported assets against on-chain metadata |
+| `npm run reputation` | ERC-8004 feedback; dry run, `--send` sends one tagged tx |
+| `npm run self:demo` | Signed Self gate requests against `POCKETLAB_URL` (200 / 403 / 429 lanes) |
+| `npm run x402:buy` | x402 buyer order; dry run, `--pay` pays from `BUYER_PRIVATE_KEY` |
+| `npm run tester:submit` | Self-signed clip submission |
+| `npm run altana:setup` | Sizes caps from live Textile previews and quotes the grant; `--send` grants the session key, `--sync` pushes it to the deployment |
+| `npm run altana:overcap` | Over-cap (or post-revoke) relay simulation with the session key; `--sync` pushes the proof |
+| `npm run altana:revoke` | Quotes the revoke; `--send` revokes in one tx, verifies it and captures the post-revoke refusal |
+| `npm run textile:payout` | Textile FX preview; `--send` settles swap and payout through the session key |
+
+Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--sync` sends verified state to `POST /api/admin/sync`, which re-checks every hash on Celo before saving.
+
+## Verification and tests
+
+```bash
+npm test        # 80 tests in 20 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm run build   # Next.js production build
+```
+
+The test files are `admin-sync-store`, `altana-policy`, `attribution`, `repo-refs`, `self-gate`, `textile-fx`, `video` and `x402-config`.
+
+Read-only checks against the live app:
+
+```bash
+curl -s https://pocketlab-eight.vercel.app/.well-known/agent-card.json
+curl -s -X POST https://pocketlab-eight.vercel.app/api/textile/quote \
+  -H 'content-type: application/json' -d '{"to":"wBRL","amountUsdt":"2500000"}'
+```
+
+## Mainnet proof receipts
+
+Every entry below is filled only after the funded wallet produces a real, verifiable value on Celo mainnet.
+
+| Proof | Value |
+|---|---|
+| Altana session grant tx | Pending funding |
+| ERC-8004 agentId | Pending funding |
+| Self Sybil demo run (200 / 403 / 429) | Pending funding |
+| x402 settlement tx | Pending funding |
+| Textile FX payout tx | Pending funding |
