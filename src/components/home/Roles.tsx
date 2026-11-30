@@ -45,11 +45,22 @@ export function Roles() {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
   /**
+   * Selects tab `i` and moves focus to it. Focus is set explicitly because
+   * Safari and Firefox on macOS do not focus a <button> on mouse click: without
+   * this, the arrow keys that follow a click reach <body> and never get here.
+   */
+  const select = (i: number) => {
+    setActive(i);
+    refs.current[i]?.focus();
+  };
+
+  /**
    * WAI-ARIA tabs pattern with automatic activation and roving tabIndex.
    * The tabs stack vertically on wide screens and sit in a row below 1024px,
    * so both arrow axes move focus. Home/End jump to the first/last tab.
    */
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     const last = ROLES.length - 1;
     let next: number;
     switch (e.key) {
@@ -71,8 +82,7 @@ export function Roles() {
         return;
     }
     e.preventDefault();
-    setActive(next);
-    refs.current[next]?.focus();
+    select(next);
   };
 
   return (
@@ -98,7 +108,7 @@ export function Roles() {
                 aria-controls={`panel-${r.id}`}
                 aria-selected={i === active}
                 tabIndex={i === active ? 0 : -1}
-                onClick={() => setActive(i)}
+                onClick={() => select(i)}
                 onKeyDown={(e) => onKey(e, i)}
               >
                 <span className="label">{r.label}</span>
