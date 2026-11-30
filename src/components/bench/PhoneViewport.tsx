@@ -52,7 +52,7 @@ function Readout({ run, tone, reached, isPreview }: { run: BenchRun; tone: "fail
     ["Network", networkLabel(run.device.network)],
     ["Tester agentId", run.tester.selfAgentId ?? (isPreview ? "Preview" : "—")],
     ["Human nullifier", run.tester.humanNullifier ? truncateMiddle(run.tester.humanNullifier, 6, 4) : isPreview ? "Preview" : "—"],
-    ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : "scripted replay"}`],
+    ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : run.locked ? "locked until x402 unlock" : "scripted replay"}`],
   ];
   return (
     <dl className="hidden min-w-0 flex-1 flex-col gap-3 xl:flex">
@@ -161,7 +161,9 @@ export function PhoneViewport({
               ) : run && replay ? (
                 <CheckoutReplay variant={replay} t={local} />
               ) : (
-                <div className="flex h-full items-center justify-center bg-band-2 p-3 text-center text-[13px] text-band-ink-2">{emptyText}</div>
+                <div className="flex h-full items-center justify-center bg-band-2 p-3 text-center text-[13px] text-band-ink-2">
+                  {run?.locked ? "Recording locked · the buyer unlocks it over x402" : emptyText}
+                </div>
               )}
             </div>
           </div>

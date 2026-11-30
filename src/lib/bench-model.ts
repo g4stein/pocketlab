@@ -32,6 +32,8 @@ export interface BenchRun {
   verdict: "pass" | "fail" | "blocked" | null;
   /** https or same-origin clip. Null for the calibration preview (it uses the SVG replay). */
   clipUrl: string | null;
+  /** True when a recording exists but its clip and failure label wait for the buyer's x402 unlock. */
+  locked: boolean;
   durationSec: number;
   failure: { atSec: number; label: string } | null;
   /** When the task completed on a passing run (defaults to the clip end). */
@@ -111,6 +113,8 @@ export interface SystemStatus {
   selfNetwork: string;
   /** "unpaid-dev": POST /api/cases accepts unfunded cases (dev or POCKETLAB_ALLOW_UNPAID_CASES=1). */
   orderMode: "unpaid-dev" | "x402-required";
+  /** Celo x402 seller: configured when X402_API_KEY and PAYTO_ADDRESS are set. Prices in 6-decimal atomic units. */
+  x402: { configured: boolean; orderPriceAtomic: string; unlockPriceAtomic: string; assets: string[] };
   altana: AltanaSessionPublic | null;
   counts: { cases: number; runs: number; receipts: number; sybilChecks: number };
   latestTextileSwap: BenchReceiptLine | null;
@@ -157,6 +161,17 @@ export interface ApiError {
   gate?: SybilLogPublic;
   /** Settled tx hash, when funds moved but a later step failed. */
   txHash?: string;
+  /** x402 402 body: the terms to pay (also in the PAYMENT-REQUIRED header). */
+  payment?: X402Terms;
+  /** CONFIG_REQUIRED: names of the missing env vars (never their values). */
+  missing?: string[];
+}
+
+export interface X402Terms {
+  x402Version: number;
+  network: string;
+  payTo: string;
+  accepts: { symbol: string; asset: string; decimals: number; amount: string; extra: { name: string; version: string } }[];
 }
 
 /* -------------------------------------------------------------------------- */

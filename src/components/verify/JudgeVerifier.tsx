@@ -171,6 +171,8 @@ export function JudgeVerifier() {
   const curls = [
     `curl -s ${origin}/api/system/status`,
     `curl -s ${origin}/api/cases`,
+    `curl -s ${origin}/api/agent-card.json`,
+    `curl -si -X POST ${origin}/api/x402/orders -H 'content-type: application/json' -d '{"releaseUrl":"https://example.com","task":"Open the home page","targetDevice":{"viewport":"360x800","network":"3g"}}'`,
     `curl -s -X POST ${origin}/api/verify-tag -H 'content-type: application/json' -d '{"hash":"0x<celo-tx-hash>"}'`,
     `curl -s -X POST ${origin}/api/self/test-gate`,
     `curl -s ${origin}/api/self/test-gate`,
@@ -282,7 +284,7 @@ export function JudgeVerifier() {
               <span>CLI</span>Test the endpoints yourself
             </p>
             <h2 id="curl-title" className="mt-4 text-[clamp(28px,3.2vw,40px)]!">
-              Copy a command. <span className="muted">A 501 means not wired yet, by design.</span>
+              Copy a command. <span className="muted">402 asks for x402 payment; 403 and 429 are Self gate refusals.</span>
             </h2>
             <div className="mt-6 hidden max-w-[420px] rounded-2xl border border-band-line p-3 lg:block">
               <Illo label="Isometric: a scanner reads a ledger sheet and a check mark appears.">

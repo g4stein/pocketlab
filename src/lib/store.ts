@@ -35,7 +35,9 @@ const Hex = z.string().regex(/^0x[0-9a-fA-F]*$/);
 /** Unsigned integer encoded as a base-10 string (atomic token units, ids, nullifiers). */
 const UintString = z.string().regex(/^\d+$/, "expected base-10 unsigned integer string");
 const IsoDate = z.iso.datetime();
-const TokenSymbol = z.enum(["USDT", "cNGN", "IDRX", "wARS", "wBRL", "wMXN", "wCOP"]);
+const TokenSymbol = z.enum(["USDT", "USDC", "USAT", "cNGN", "IDRX", "wARS", "wBRL", "wMXN", "wCOP"]);
+/** Currencies a tester can be paid in (USD₮ or a Textile FX local stablecoin). */
+export const PayoutTokenSchema = z.enum(["USDT", "cNGN", "IDRX", "wARS", "wBRL", "wMXN", "wCOP"]);
 
 export const TargetDeviceSchema = z.object({
   /** CSS viewport, `<width>x<height>`. */
@@ -88,7 +90,7 @@ export const TestRunSchema = z.object({
   /** Self human nullifier: shared by every agent the same person registers. */
   humanNullifier: UintString,
   /** Where the tester wants to be paid (USD₮ or a local stablecoin via Textile FX). */
-  payoutToken: TokenSymbol.default("USDT"),
+  payoutToken: PayoutTokenSchema.default("USDT"),
   payoutAddress: Address,
   status: z.enum(["claimed", "recording", "submitted", "accepted", "rejected", "paid", "expired"]),
   /** For a retest: the earlier run whose clip forms the "Before" side. */
@@ -129,6 +131,8 @@ export const ReceiptEventSchema = z.object({
   createdAt: IsoDate,
   kind: z.enum([
     "x402_payment_received",
+    /** Buyer paid to unlock a completed run's clip + report. */
+    "x402_unlock_received",
     "x402_payment_sent",
     "payout_transfer",
     "textile_swap",

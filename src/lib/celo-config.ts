@@ -100,7 +100,7 @@ export const CONTRACTS = {
 /* Tokens                                                                       */
 /* -------------------------------------------------------------------------- */
 
-export type TokenSymbol = "USDT" | "cNGN" | "IDRX" | "wARS" | "wBRL" | "wMXN" | "wCOP";
+export type TokenSymbol = "USDT" | "USDC" | "USAT" | "cNGN" | "IDRX" | "wARS" | "wBRL" | "wMXN" | "wCOP";
 
 export interface TokenConfig {
   symbol: TokenSymbol;
@@ -127,6 +127,24 @@ export const TOKENS: Record<TokenSymbol, TokenConfig> = {
     address: a("0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e"),
     decimals: 6,
     x402: { name: "Tether USD", version: "1", transferMethod: "eip3009" },
+    fiat: "USD",
+  },
+  // USDC and USA₮: accepted x402 payment assets only (see X402_ASSETS), not payout currencies.
+  USDC: {
+    symbol: "USDC",
+    displaySymbol: "USDC",
+    address: a("0xcebA9300f2b948710d2653dD7B07f33A8B32118C"),
+    decimals: 6,
+    // Celo's native USDC signs with name "USDC", version "2" (not "USD Coin").
+    x402: { name: "USDC", version: "2", transferMethod: "eip3009" },
+    fiat: "USD",
+  },
+  USAT: {
+    symbol: "USAT",
+    displaySymbol: "USA₮",
+    address: a("0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771"),
+    decimals: 6,
+    x402: { name: "Tether America USD", version: "1", transferMethod: "eip3009" },
     fiat: "USD",
   },
   cNGN: {
@@ -208,33 +226,11 @@ export interface X402AssetConfig {
  * IDRX is not on the facilitator and is never offered. wFIAT / cNGN (Permit2) are
  * payout currencies here, not accepted payment assets.
  */
-export const X402_ASSETS: readonly X402AssetConfig[] = [
-  {
-    symbol: "USDT",
-    displaySymbol: "USD₮",
-    address: TOKENS.USDT.address,
-    decimals: 6,
-    eip712: { name: "Tether USD", version: "1" },
-    transferMethod: "eip3009",
-  },
-  {
-    symbol: "USDC",
-    displaySymbol: "USDC",
-    address: a("0xcebA9300f2b948710d2653dD7B07f33A8B32118C"),
-    decimals: 6,
-    // Celo's native USDC signs with name "USDC", version "2" (not "USD Coin").
-    eip712: { name: "USDC", version: "2" },
-    transferMethod: "eip3009",
-  },
-  {
-    symbol: "USAT",
-    displaySymbol: "USA₮",
-    address: a("0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771"),
-    decimals: 6,
-    eip712: { name: "Tether America USD", version: "1" },
-    transferMethod: "eip3009",
-  },
-];
+export const X402_ASSETS: readonly X402AssetConfig[] = (["USDT", "USDC", "USAT"] as const).map((s) => {
+  const t = TOKENS[s];
+  if (!t.x402 || t.x402.transferMethod !== "eip3009" || t.decimals !== 6) throw new Error(`${s} is not a 6-decimal EIP-3009 x402 asset`);
+  return { symbol: s, displaySymbol: t.displaySymbol, address: t.address, decimals: 6, eip712: { name: t.x402.name, version: t.x402.version }, transferMethod: "eip3009" };
+});
 
 export function x402AssetByAddress(address: string): X402AssetConfig | undefined {
   return X402_ASSETS.find((x) => x.address.toLowerCase() === address.toLowerCase());

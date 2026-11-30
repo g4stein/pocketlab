@@ -6,7 +6,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 
 import { useSystemStatus } from "@/components/status/StatusProvider";
 import { ApiNotice, CardHead, KeyValue, PageHead, Segmented, SourceBadge, Status } from "@/components/ui";
-import type { ApiError, NetworkProfile } from "@/lib/bench-model";
+import type { ApiError, NetworkProfile, X402Terms } from "@/lib/bench-model";
 import { TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useCases } from "@/lib/client/use-cases";
@@ -45,6 +45,35 @@ function Part({ no, title, children, aside }: { no: string; title: string; child
   );
 }
 
+/** The 402 answer from /api/x402/orders: what an agent must pay, and how to pay it. */
+function TermsCard({ terms, retestOf }: { terms: X402Terms; retestOf?: string }) {
+  const amount = terms.accepts[0]?.amount ?? "0";
+  const cmd = retestOf ? `npm run x402:buy -- --retest ${retestOf} --pay` : "npm run x402:buy -- --release-url <url> --task \"<task>\" --pay";
+  return (
+    <div role="status" className="src-card swap max-w-none! grid gap-2">
+      <span className="src-path">402 Payment Required · x402 v{terms.x402Version} · {terms.network}</span>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 font-mono text-[13px]">
+        <dt className="text-ink-3">Price</dt>
+        <dd>
+          {formatUnits(amount, 6)} in {terms.accepts.map((a) => a.symbol).join(" · ")}
+        </dd>
+        <dt className="text-ink-3">PayTo</dt>
+        <dd title={terms.payTo}>{truncateMiddle(terms.payTo, 6, 4)}</dd>
+        {terms.accepts.map((a) => (
+          <div key={a.asset} className="contents">
+            <dt className="text-ink-3">{a.symbol}</dt>
+            <dd title={a.asset}>
+              {truncateMiddle(a.asset, 6, 4)} · {a.extra.name} v{a.extra.version}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-[13px] text-ink-2">A browser has no agent wallet, so nothing was paid. An agent pays with x402 (Altana fetchWithX402, @x402/fetch) or:</p>
+      <code className="block overflow-x-auto rounded-lg bg-bg-2 px-3 py-2 font-mono text-[12px] whitespace-pre">{cmd}</code>
+    </div>
+  );
+}
+
 function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: ReactNode }) {
   return (
     <label className="grid gap-2">
@@ -75,35 +104,57 @@ export function OrderConsole() {
   const [notice, setNotice] = useState<ApiError | null>(null);
   const [created, setCreated] = useState<{ id: string; task: string } | null>(null);
   const [retestNotice, setRetestNotice] = useState<Record<string, ApiError | "ok">>({});
+  const [terms, setTerms] = useState<X402Terms | null>(null);
+  const [termsRetestOf, setTermsRetestOf] = useState<string | undefined>(undefined);
 
   const errors = {
     requester: isAddress(requester) ? null : "Expected a 0x-prefixed 20-byte address",
     releaseUrl: isHttpUrl(releaseUrl) ? null : "Expected a public http(s) URL",
     task: task.trim().length > 0 && task.length <= 500 ? null : "Describe one task (1–500 characters)",
   };
-  const valid = !errors.requester && !errors.releaseUrl && !errors.task;
+  const devMode = status?.orderMode === "unpaid-dev";
+  // Paid orders take the requester from the x402 payer, so the wallet field is dev-only.
+  const valid = (!devMode || !errors.requester) && !errors.releaseUrl && !errors.task;
   const show = (k: keyof typeof errors) => (touched ? errors[k] : null);
 
   const altana = status?.altana;
   const capRow = altana?.spendCaps.find((c) => c.tokenLabel === "USD₮");
   const headroom = capRow ? BigInt(capRow.limit) - BigInt(altana?.spentTodayUsdt ?? "0") : null;
-  const rewardAtomic = usdToAtomic(reward);
-  const devMode = status?.orderMode === "unpaid-dev";
+  const rewardAtomic = devMode ? usdToAtomic(reward) : (status?.x402.orderPriceAtomic ?? usdToAtomic(2));
+  const x402Ready = Boolean(status?.x402.configured);
+
+  /** POST the order to the x402 endpoint unpaid: a 402 carries the terms; 503 means the seller is not configured. */
+  async function requestTerms(body: unknown, onError: (e: ApiError) => void, retestOf?: string) {
+    const r = await postJson("/api/x402/orders", body);
+    setTermsRetestOf(retestOf);
+    if (!r.ok && r.status === 402 && r.error.payment) setTerms(r.error.payment);
+    else if (!r.ok) onError(r.error);
+  }
+
+  const orderBody = () => ({
+    requesterName: requesterName.trim() || undefined,
+    releaseUrl,
+    task: task.trim(),
+    platform: viewport === "390x844" ? "ios" : "android",
+    targetDevice: { viewport, network },
+  });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setTouched(true);
     setCreated(null);
     setNotice(null);
+    setTerms(null);
     if (!valid) return;
     setBusy(true);
+    if (!devMode) {
+      await requestTerms(orderBody(), setNotice);
+      setBusy(false);
+      return;
+    }
     const r = await postJson<{ ok: true; case: { id: string; task: string } }>("/api/cases", {
+      ...orderBody(),
       requesterAgentAddress: requester,
-      requesterName: requesterName.trim() || undefined,
-      releaseUrl,
-      task: task.trim(),
-      platform: viewport === "390x844" ? "ios" : "android",
-      targetDevice: { viewport, network },
       rewardUsdt: rewardAtomic,
     });
     setBusy(false);
@@ -114,6 +165,11 @@ export function OrderConsole() {
   }
 
   async function orderRetest(caseId: string) {
+    if (!devMode) {
+      setTerms(null);
+      await requestTerms({ retestOfCaseId: caseId }, (e) => setRetestNotice((m) => ({ ...m, [caseId]: e })), caseId);
+      return;
+    }
     const r = await postJson("/api/cases", { retestOfCaseId: caseId });
     setRetestNotice((m) => ({ ...m, [caseId]: r.ok ? "ok" : r.error }));
     if (r.ok) refresh();
@@ -137,15 +193,16 @@ export function OrderConsole() {
           <div className="lg:col-span-2">
             <Part no="A" title="Release and task">
               <div className="grid gap-5 md:grid-cols-2">
-                <Field label="Requester agent wallet" hint="pays over x402 in Task 3" error={show("requester")}>
+                <Field label="Requester agent wallet" hint={devMode ? "dev orders only" : "the x402 payer"} error={devMode ? show("requester") : null}>
                   <input
                     className="field field-mono"
                     value={requester}
                     onChange={(e) => setRequester(e.target.value.trim())}
-                    placeholder="0x…"
+                    placeholder={devMode ? "0x…" : "Set by the paying agent"}
                     autoComplete="off"
                     spellCheck={false}
-                    aria-invalid={Boolean(show("requester"))}
+                    disabled={!devMode}
+                    aria-invalid={devMode && Boolean(show("requester"))}
                   />
                 </Field>
                 <Field label="Developer or team" hint="optional">
@@ -235,28 +292,36 @@ export function OrderConsole() {
                 <span className={`absolute top-1 h-5 w-5 rounded-full bg-card shadow transition-[left] ${preflight ? "left-6" : "left-1"}`} />
               </span>
             </button>
-            <p className="text-[14px] text-ink-2">Paid from the Altana session at the price usebuy.ai quotes at call time. Wired in Task 3.</p>
+            <p className="text-[14px] text-ink-2">Paid from the Altana session at the price usebuy.ai quotes at call time. Not wired yet: nothing is called.</p>
           </Part>
 
           <Part no="C" title="Session budget">
             <dl className="grid grid-cols-2 gap-4">
-              <KeyValue k="Reward">{formatToken(rewardAtomic)}</KeyValue>
+              <KeyValue k={devMode ? "Reward" : "x402 price"}>{formatToken(rewardAtomic)}</KeyValue>
               <KeyValue k="Pre-flight">{preflight ? "Quoted at call" : "Off"}</KeyValue>
               <KeyValue k="Session headroom">{headroom !== null ? `${formatUnits(headroom < BigInt(0) ? BigInt(0) : headroom, 6)} USD₮` : "No session"}</KeyValue>
-              <KeyValue k="x402 asset">
-                {TOKENS.USDT.displaySymbol} {truncateMiddle(TOKENS.USDT.address)}
-              </KeyValue>
+              <KeyValue k="x402 assets">{status?.x402.assets.join(" · ") ?? TOKENS.USDT.displaySymbol}</KeyValue>
               <KeyValue k="PayTo" className="col-span-2">
                 {status?.payTo ?? "Not configured (PAYTO_ADDRESS)"}
               </KeyValue>
             </dl>
             <button type="submit" className="btn w-full" disabled={busy}>
-              {busy ? "Commissioning…" : "Commission test via x402"}
+              {busy ? "Commissioning…" : devMode ? "Store unfunded dev case" : "Commission test via x402"}
               <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
             </button>
             <p className="text-[13px] text-ink-2">
-              {devMode ? "x402 is not wired yet. In dev mode the case is stored unfunded and no payment is taken." : "Production returns 501 until the x402 paywall lands in Task 3."}
+              {devMode
+                ? "Dev mode stores the case unfunded and takes no payment. Paid orders: POST /api/x402/orders."
+                : x402Ready
+                  ? "Returns the x402 terms (402). Your agent pays them; the case is stored with the settled Celo tx hash."
+                  : "The x402 seller is not configured on this deployment (X402_API_KEY, PAYTO_ADDRESS)."}
             </p>
+            {devMode && (
+              <button type="button" className="btn ghost w-full" disabled={busy || !valid} onClick={() => { setTerms(null); setNotice(null); void requestTerms(orderBody(), setNotice); }}>
+                Show x402 terms for this order
+              </button>
+            )}
+            {terms && <TermsCard terms={terms} retestOf={termsRetestOf} />}
             {notice && <ApiNotice error={notice} />}
             {created && (
               <div role="status" className="src-card swap max-w-none!">
