@@ -7,7 +7,7 @@ import { JudgeIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
 import { useSystemStatus } from "@/components/status/StatusProvider";
 import { ApiNotice, CopyButton, PageHead, Status, TxRef } from "@/components/ui";
-import type { ApiError, BenchReceiptLine } from "@/lib/bench-model";
+import type { ApiError, BenchReceiptLine, VerifyTagResponse } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useNow, useOrigin } from "@/lib/client/use-clock";
@@ -75,11 +75,19 @@ function ReceiptSummary({ line }: { line: BenchReceiptLine | null }) {
   );
 }
 
+const VERDICT_TEXT: Record<VerifyTagResponse["verdict"], string> = {
+  match: "Tag present",
+  other_tags: "Tagged, not with ours",
+  untagged: "No ERC-8021 suffix",
+};
+
 function TagVerifier() {
   const [hash, setHash] = useState("");
-  const [result, setResult] = useState<ApiError | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [res, setRes] = useState<VerifyTagResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const valid = isTxHash(hash);
+  const tone = res ? (res.verdict === "match" ? (res.credited ? "text-accent-ink" : "text-warn") : "text-fail") : "text-ink-3";
 
   return (
     <form
@@ -88,9 +96,10 @@ function TagVerifier() {
         e.preventDefault();
         if (!valid) return;
         setBusy(true);
-        const r = await postJson("/api/verify-tag", { hash });
+        const r = await postJson<VerifyTagResponse>("/api/verify-tag", { hash });
         setBusy(false);
-        setResult(r.ok ? null : r.error);
+        setRes(r.ok ? r.data : null);
+        setError(r.ok ? null : r.error);
       }}
     >
       <label className="label" htmlFor="tag-hash">
@@ -103,7 +112,8 @@ function TagVerifier() {
           value={hash}
           onChange={(e) => {
             setHash(e.target.value.trim());
-            setResult(null);
+            setRes(null);
+            setError(null);
           }}
           placeholder="0x… (64 hex characters)"
           spellCheck={false}
@@ -118,11 +128,33 @@ function TagVerifier() {
         <dt className="text-ink-3">Expect</dt>
         <dd>{CELO_ATTRIBUTION_TAG}</dd>
         <dt className="text-ink-3">Decoded</dt>
-        <dd className="text-ink-3">{result ? "— decoder not wired" : "—"}</dd>
+        <dd className={res?.codes.length ? "break-all" : "text-ink-3"}>{res ? (res.codes.length ? res.codes.join(",") : "none") : "—"}</dd>
         <dt className="text-ink-3">Match</dt>
-        <dd className="text-ink-3">—</dd>
+        <dd className={tone}>
+          {res
+            ? `${VERDICT_TEXT[res.verdict]}${res.combinedAltana ? " · Altana merged" : ""}${res.verdict === "match" && !res.credited ? " · not credited" : ""}`
+            : "—"}
+        </dd>
+        {res && (
+          <>
+            <dt className="text-ink-3">Read via</dt>
+            <dd>
+              {res.method} · schema {res.schemaId ?? "—"} · tx {res.receiptStatus}
+            </dd>
+            {res.sender && (
+              <>
+                <dt className="text-ink-3">Sender</dt>
+                <dd title={res.sender}>{truncateMiddle(res.sender, 6, 4)}</dd>
+              </>
+            )}
+            <dt className="text-ink-3">Explorer</dt>
+            <dd>
+              <ExtLink href={res.celoscanUrl}>Celoscan</ExtLink>
+            </dd>
+          </>
+        )}
       </dl>
-      {result && <ApiNotice error={result} />}
+      {error && <ApiNotice error={error} />}
     </form>
   );
 }
@@ -186,7 +218,7 @@ export function JudgeVerifier() {
           </Row>
         </Cell>
 
-        <Cell code="J3" title="ERC-8021 tag verifier" tone="warn" stateText="Decoder · Task 3">
+        <Cell code="J3" title="ERC-8021 tag verifier" tone="ok" stateText="Live · mainnet RPC">
           <Row k="Tag" copy={CELO_ATTRIBUTION_TAG}>
             {CELO_ATTRIBUTION_TAG}
           </Row>
