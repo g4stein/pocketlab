@@ -176,6 +176,19 @@ export async function verifyTesterAgentForJob(request: Request, jobId: string, i
     nullifierPrefix: result.nullifier > BigInt(0) ? nullifierPrefix(result.nullifier.toString()) : undefined,
   };
 
+  // The signer is recovered from the signature. If it differs from the claimed
+  // x-self-agent-address, the body, URL or timestamp was altered in transit.
+  const claimed = request.headers.get(HEADERS.ADDRESS);
+  if (claimed && who.agentAddress && claimed.toLowerCase() !== who.agentAddress.toLowerCase()) {
+    const log = await appendLog(deps.store, {
+      ...base,
+      decision: "rejected_invalid_signature",
+      httpStatus: 403,
+      reason: "Signature does not recover to x-self-agent-address: the signed body, URL or timestamp was altered.",
+    });
+    return { ok: false, status: 403, code: "UNVERIFIED_AGENT", message: log.reason!, log };
+  }
+
   if (!result.valid) {
     const { decision, status, code } = classifySdkError(result.error ?? "");
     const log = await appendLog(deps.store, { ...base, ...who, decision, httpStatus: status, reason: `Self verifier: ${result.error ?? "invalid"}` });
@@ -264,7 +277,8 @@ export async function verifyTesterAgentForJob(request: Request, jobId: string, i
 
 const isHexAddress = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
 
-function classifySdkError(error: string): { decision: SybilCheckLog["decision"]; status: 403 | 429; code: ApiErrorCode } {
+function classifySdkError(error: string): { decision: SybilCheckLog["decision"]; status: 403 | 429 | 503; code: ApiErrorCode } {
+  if (/rpc error/i.test(error)) return { decision: "error_rpc", status: 503, code: "RPC_ERROR" };
   if (/rate limit/i.test(error)) return { decision: "rejected_rate_limited", status: 429, code: "RATE_LIMITED" };
   if (/human has \d+ agents/i.test(error)) return { decision: "rejected_agent_limit", status: 403, code: "UNVERIFIED_AGENT" };
   if (/expired/i.test(error) && /proof/i.test(error)) return { decision: "rejected_proof_expired", status: 403, code: "UNVERIFIED_AGENT" };

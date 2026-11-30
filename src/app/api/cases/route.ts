@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import type { z } from "zod";
 
 import type { CasesResponse } from "@/lib/bench-model";
-import { apiError, badRequest, json, notWiredYet, readJsonBody } from "@/lib/server/api";
+import { apiError, badRequest, json, readJsonBody } from "@/lib/server/api";
 import { listBenchCases } from "@/lib/server/bench";
 import { checkRetest, NewCaseBody, newCaseRecord, RETEST_ERROR_TEXT, RetestBody, retestCaseRecord } from "@/lib/server/orders";
 import { unpaidCasesAllowed } from "@/lib/server/status";
@@ -20,11 +20,11 @@ export async function GET() {
  */
 export async function POST(req: Request) {
   if (!unpaidCasesAllowed()) {
-    return notWiredYet(
-      "POST /api/cases",
-      "x402",
-      "Unfunded orders are disabled on this deployment. Commission the test over x402: POST /api/x402/orders (see /api/agent-card.json).",
-    );
+    return apiError(403, {
+      code: "PAYMENT_REQUIRED",
+      endpoint: "POST /api/cases",
+      message: "Unfunded orders are disabled on this deployment. Commission the test over x402: POST /api/x402/orders (see /api/agent-card.json).",
+    });
   }
 
   const body = await readJsonBody(req);

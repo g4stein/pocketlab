@@ -13,7 +13,8 @@
     "self:demo": "tsx --conditions=react-server scripts/self-gate-demo.ts",
     "check:x402": "tsx --conditions=react-server scripts/check-x402-supported.ts",
     "x402:buy": "tsx --conditions=react-server scripts/x402-buy-order.ts",
-    "tester:submit": "tsx --conditions=react-server scripts/tester-submit.ts"
+    "tester:submit": "tsx --conditions=react-server scripts/tester-submit.ts",
+    "test": "POCKETLAB_STORE_DRIVER=memory tsx --conditions=react-server --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
