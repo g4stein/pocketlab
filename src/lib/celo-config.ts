@@ -181,6 +181,65 @@ export const TOKENS: Record<TokenSymbol, TokenConfig> = {
   },
 };
 
+/* -------------------------------------------------------------------------- */
+/* x402 seller assets                                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface X402AssetConfig {
+  /** Facilitator symbol (USAT is shown as USA₮). */
+  symbol: "USDT" | "USDC" | "USAT";
+  displaySymbol: string;
+  address: Address;
+  decimals: 6;
+  /** EIP-712 domain the payer signs (`extra.name` / `extra.version`). */
+  eip712: { name: string; version: string };
+  transferMethod: "eip3009";
+}
+
+/**
+ * Assets PocketLab accepts over x402 on eip155:42220, listed in our preference
+ * order (USD₮ first). Each entry was checked on 2026-11-30 three ways:
+ *   1. GET https://api.x402.celo.org/supported lists it under `exact` / eip155:42220
+ *      with this name, version, decimals and transfer method (scripts/check-x402-supported.ts);
+ *   2. `symbol()`, `name()`, `decimals()` read on-chain via forno.celo.org;
+ *   3. the on-chain `DOMAIN_SEPARATOR()` equals the EIP-712 hash of
+ *      { name, version, chainId: 42220, verifyingContract: address }.
+ * All three use EIP-3009 and 6 decimals, so one atomic price means the same USD amount.
+ * IDRX is not on the facilitator and is never offered. wFIAT / cNGN (Permit2) are
+ * payout currencies here, not accepted payment assets.
+ */
+export const X402_ASSETS: readonly X402AssetConfig[] = [
+  {
+    symbol: "USDT",
+    displaySymbol: "USD₮",
+    address: TOKENS.USDT.address,
+    decimals: 6,
+    eip712: { name: "Tether USD", version: "1" },
+    transferMethod: "eip3009",
+  },
+  {
+    symbol: "USDC",
+    displaySymbol: "USDC",
+    address: a("0xcebA9300f2b948710d2653dD7B07f33A8B32118C"),
+    decimals: 6,
+    // Celo's native USDC signs with name "USDC", version "2" (not "USD Coin").
+    eip712: { name: "USDC", version: "2" },
+    transferMethod: "eip3009",
+  },
+  {
+    symbol: "USAT",
+    displaySymbol: "USA₮",
+    address: a("0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771"),
+    decimals: 6,
+    eip712: { name: "Tether America USD", version: "1" },
+    transferMethod: "eip3009",
+  },
+];
+
+export function x402AssetByAddress(address: string): X402AssetConfig | undefined {
+  return X402_ASSETS.find((x) => x.address.toLowerCase() === address.toLowerCase());
+}
+
 /** Local stablecoins a tester may choose for payout (each converted from USD₮ via Textile FX RFQ v2). */
 export const PAYOUT_LOCAL_TOKENS = ["cNGN", "wBRL", "wARS", "wMXN", "wCOP", "IDRX"] as const satisfies readonly TokenSymbol[];
 

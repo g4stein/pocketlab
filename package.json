@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "check:8004": "tsx --conditions=react-server scripts/check-8004.ts",
+    "reputation": "tsx --conditions=react-server scripts/post-reputation.ts"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
