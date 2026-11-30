@@ -7,7 +7,8 @@
  *   npm run x402:buy -- --release-url https://staging.example.app --task "Sign up and add an item to cart" \
  *        [--viewport 360x800] [--network 3g] [--platform android] [--name "Team"]
  *   npm run x402:buy -- --retest case_…
- *   npm run x402:buy -- --unlock case_…
+ *   npm run x402:buy -- --unlock case_…        (signed by BUYER_PRIVATE_KEY: free if this buyer already unlocked)
+ *   npm run x402:buy -- --accept case_… --submission sub_…   (no payment: signs the accept; the agent pays the tester)
  *   common: [--url https://your-host] [--asset USDT|USDC|USAT] [--max-atomic 5000000] [--pay]
  *
  * Pays from BUYER_PRIVATE_KEY: a separate buyer wallet (local .env.local only),
@@ -22,9 +23,10 @@ import { toClientEvmSigner } from "@x402/evm";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import type { Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
 import { getCeloPublicClient } from "@/lib/attribution";
+import { BUYER_HEADERS, buyerAuthMessage, type BuyerAction } from "@/lib/server/buyer-auth";
 import { CELO_CAIP2, celoscanTxUrl, X402_ASSETS } from "@/lib/celo-config";
 import { formatUnits } from "@/lib/format";
 
@@ -49,8 +51,33 @@ function requestFor(base: string): { url: string; body: string } {
   };
 }
 
+/** Buyer signature headers (EIP-191) for unlock re-reads and accepts. */
+async function buyerHeaders(account: PrivateKeyAccount, action: BuyerAction, orderId: string, submissionId?: string): Promise<Record<string, string>> {
+  const timestampMs = Date.now();
+  const signature = await account.signMessage({ message: buyerAuthMessage({ action, orderId, timestampMs, submissionId }) });
+  return { [BUYER_HEADERS.address]: account.address, [BUYER_HEADERS.timestamp]: String(timestampMs), [BUYER_HEADERS.signature]: signature };
+}
+
+/** --accept: sign and accept a reviewed submission; the agent then pays the tester. */
+async function accept(base: string, orderId: string) {
+  const submissionId = argValue("submission");
+  if (!submissionId) throw new Error("--accept needs --submission <submissionId> (it is in the unlock report).");
+  const account = privateKeyToAccount(requireEnv("BUYER_PRIVATE_KEY") as Hex);
+  const url = `${base}/api/orders/${encodeURIComponent(orderId)}/accept`;
+  console.log(`POST ${url} as ${account.address}`);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json", ...(await buyerHeaders(account, "accept", orderId, submissionId)) },
+    body: JSON.stringify({ submissionId }),
+  });
+  console.log(`HTTP ${res.status}\n${await res.text()}`);
+  if (!res.ok && res.status !== 202) process.exitCode = 1;
+}
+
 run(async () => {
   const base = (argValue("url") ?? envOrNull("POCKETLAB_URL") ?? "http://localhost:3000").replace(/\/+$/, "");
+  const acceptId = argValue("accept");
+  if (acceptId) return accept(base, acceptId);
   const symbol = (argValue("asset") ?? "USDT").toUpperCase();
   const asset = X402_ASSETS.find((a) => a.symbol === symbol);
   if (!asset) throw new Error(`--asset must be one of ${X402_ASSETS.map((a) => a.symbol).join(", ")}`);
@@ -58,7 +85,12 @@ run(async () => {
   if (!/^\d+$/.test(maxAtomic)) throw new Error("--max-atomic must be an integer (6 decimals)");
 
   const { url, body } = requestFor(base);
-  const init: RequestInit = { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: body || undefined };
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+  // An unlock signed by the ordering buyer is free if that buyer already paid for it.
+  const unlockId = argValue("unlock");
+  const buyerKey = envOrNull("BUYER_PRIVATE_KEY");
+  if (unlockId && buyerKey) Object.assign(headers, await buyerHeaders(privateKeyToAccount(buyerKey as Hex), "unlock", unlockId));
+  const init: RequestInit = { method: "POST", headers, body: body || undefined };
 
   console.log(`POST ${url}`);
   if (body) console.log(`body ${body}`);

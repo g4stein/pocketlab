@@ -36,12 +36,24 @@ export interface BenchViewOptions {
   unpaidUnlocked?: boolean;
 }
 
-export const LOCKED_FAILURE_LABEL = "Locked · unlock over x402";
+export const LOCKED_FAILURE_LABEL = "Private · buyer unlocks over x402";
 
-/** A run's clip and failure label are public once the buyer paid the x402 unlock for that order. */
-export function isCaseUnlocked(db: Database, c: QACase, opts: BenchViewOptions = {}): boolean {
-  if (opts.unpaidUnlocked && !c.fundingReceiptId) return true;
-  return db.receipts.some((r) => r.kind === "x402_unlock_received" && r.caseId === c.id && Boolean(r.txHash));
+/**
+ * True when `address` paid the x402 unlock for this order. An unlock is private
+ * to the buyer who paid it: it never makes the clip public on the bench.
+ */
+export function isCaseUnlockedFor(db: Database, c: QACase, address: string | null | undefined): boolean {
+  if (!address) return false;
+  const who = address.toLowerCase();
+  return db.receipts.some((r) => r.kind === "x402_unlock_received" && r.caseId === c.id && Boolean(r.txHash) && r.from?.toLowerCase() === who);
+}
+
+/**
+ * Whether the PUBLIC bench (GET /api/cases) may show a run's clip and failure label.
+ * Funded cases: never, whoever unlocked them. Dev only: unfunded cases are shown.
+ */
+export function isPubliclyVisible(c: QACase, opts: BenchViewOptions = {}): boolean {
+  return Boolean(opts.unpaidUnlocked) && !c.fundingReceiptId;
 }
 
 function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: BenchViewOptions): BenchRun {
@@ -50,7 +62,7 @@ function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: 
     .sort(byCreatedAt)
     .at(-1);
   const base = deviceFor(c);
-  const locked = Boolean(sub) && !isCaseUnlocked(db, c, opts);
+  const locked = Boolean(sub) && !isPubliclyVisible(c, opts);
   return {
     id: run.id,
     label,
