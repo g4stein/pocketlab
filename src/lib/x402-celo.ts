@@ -9,10 +9,14 @@
  *   1. 503 CONFIG_REQUIRED unless X402_API_KEY and PAYTO_ADDRESS are set.
  *   2. `prepare`: validate the business input first, so a bad order is a free 4xx.
  *   3. processHTTPRequest: no/invalid payment → 402 with PAYMENT-REQUIRED; valid → verified.
- *   4. processSettlement: facilitator settles on Celo → tx hash.
- *   5. `fulfil`: persist with that hash, payer, asset and amount; answer 2xx with
- *      the PAYMENT-RESPONSE header. A settle timeout is reported as indeterminate,
- *      never as success.
+ *   4. `reserve`: with the verified payer, re-check the order and write a
+ *      PaymentIntent in one atomic store update. A refusal cancels the payment,
+ *      so a known conflict (retest race, second unlock, wrong buyer) never settles.
+ *   5. processSettlement: facilitator settles on Celo → tx hash. Failure releases
+ *      the intent; a timeout marks it indeterminate.
+ *   6. `fulfil`: persist with that hash, payer, asset and amount (retried); answer
+ *      2xx with the PAYMENT-RESPONSE header. If it still cannot be stored, the
+ *      intent is marked settled_unrecorded for `POST /api/admin/reconcile`.
  *
  * Offers: explicit asset + atomic amount + EIP-712 domain for USD₮, USDC and
  * USA₮ (X402_ASSETS). Never "$0.01" shorthand (that defaults to USDC); IDRX is
@@ -36,7 +40,9 @@ import type { NextRequest } from "next/server";
 
 import type { ApiErrorCode } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CAIP2, x402AssetByAddress, X402_ASSETS, type X402AssetConfig } from "@/lib/celo-config";
+import { markIntent, type PayerContext } from "@/lib/server/payment-intents";
 import { readX402Prices, readX402SellerConfig } from "@/lib/server/x402-env";
+import { getStore } from "@/lib/store";
 
 export type PaidRouteKind = "order" | "unlock";
 
@@ -162,16 +168,32 @@ function errorResponse(status: number, code: ApiErrorCode, message: string, extr
   return Response.json({ ok: false, code, message, ...extra }, { status, headers: { ...NO_STORE, ...headers } });
 }
 
-export async function handlePaidRequest<T>(
-  req: NextRequest,
-  opts: {
-    kind: PaidRouteKind;
-    /** Validate input before any payment is requested. A Response short-circuits (4xx, or a free 200 for already-public data). */
-    prepare: () => Promise<{ ok: true; value: T } | { ok: false; response: Response }>;
-    /** Runs only after a successful settlement. Must persist the settlement. */
-    fulfil: (value: T, settlement: Settlement) => Promise<{ status: number; body: Record<string, unknown> }>;
-  },
-): Promise<Response> {
+/** Attempts at recording a settled payment before it is marked `settled_unrecorded`. */
+export const FULFIL_ATTEMPTS = 3;
+
+export interface PaidRequestOptions<T> {
+  kind: PaidRouteKind;
+  /** Validate input before any payment is requested. A Response short-circuits (4xx). */
+  prepare: () => Promise<{ ok: true; value: T } | { ok: false; response: Response }>;
+  /**
+   * Runs after the facilitator VERIFIED the payment and BEFORE it settles, with the
+   * payer known. Must atomically re-check the order and write a PaymentIntent.
+   * A Response cancels the payment (nothing is charged) and is returned as is.
+   */
+  reserve: (value: T, ctx: PayerContext) => Promise<{ ok: true; intentId: string } | { ok: false; response: Response }>;
+  /** Runs only after a successful settlement. Must persist the settlement and be idempotent per intent. */
+  fulfil: (value: T, settlement: Settlement, intentId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** EIP-3009 payloads carry the signer as authorization.from. */
+function payloadPayer(payload: unknown): `0x${string}` | null {
+  const from = (payload as { authorization?: { from?: unknown } } | undefined)?.authorization?.from;
+  return typeof from === "string" && /^0x[0-9a-fA-F]{40}$/.test(from) ? (from as `0x${string}`) : null;
+}
+
+export async function handlePaidRequest<T>(req: NextRequest, opts: PaidRequestOptions<T>): Promise<Response> {
   const cfg = readX402SellerConfig();
   if (!cfg.ok) {
     return errorResponse(503, "CONFIG_REQUIRED", `x402 seller is not configured on this deployment (missing: ${cfg.missing.join(", ")}). Nothing was charged.`, { missing: cfg.missing });
@@ -226,26 +248,53 @@ export async function handlePaidRequest<T>(
     return errorResponse(402, "PAYMENT_FAILED", "Payment does not match PocketLab's Celo offers.");
   }
 
+  const cancel = () => result.cancellationDispatcher.cancel({ reason: "settlement_preflight_failed" }).catch(() => {});
+
+  // The verified payload names the payer before anything settles.
+  const verifiedPayer = payloadPayer(result.paymentPayload.payload);
+  if (!verifiedPayer) {
+    await cancel();
+    return errorResponse(402, "PAYMENT_FAILED", "The payment does not name its payer (expected an EIP-3009 authorization). Nothing was charged.");
+  }
+
+  // Re-check and reserve atomically before settling, so a request we would refuse never takes money.
+  let reservation: Awaited<ReturnType<PaidRequestOptions<T>["reserve"]>>;
+  try {
+    reservation = await opts.reserve(prepared.value, { payer: verifiedPayer, payTo: cfg.payTo, asset: asset.address, amountAtomic: req0.amount, nowMs: Date.now() });
+  } catch (err) {
+    console.error("[x402] reservation failed; payment not settled", { kind: opts.kind, err });
+    await cancel();
+    return errorResponse(503, "INTERNAL", "PocketLab could not reserve this order. Nothing was charged; retry shortly.");
+  }
+  if (!reservation.ok) {
+    await cancel();
+    return reservation.response;
+  }
+  const intentId = reservation.intentId;
+  const store = getStore();
+
   let settled;
   try {
     settled = await server.http.processSettlement(result.paymentPayload, req0, result.declaredExtensions, { request: context }, undefined, result.beforeHandlerSettlement);
   } catch (err) {
     if (err instanceof FacilitatorTimeoutError) {
-      console.error("[x402] settle timed out; outcome indeterminate", { kind: opts.kind, payTo: cfg.payTo });
-      return errorResponse(504, "PAYMENT_FAILED", "Settlement timed out. It may still land on Celo: check your wallet on Celoscan before paying again.");
+      console.error("[x402] settle timed out; outcome indeterminate", { kind: opts.kind, payTo: cfg.payTo, intentId });
+      await markIntent(store, intentId, { status: "indeterminate", note: "Facilitator settle timed out" });
+      return errorResponse(504, "PAYMENT_FAILED", "Settlement timed out. It may still land on Celo: check your wallet on Celoscan before paying again.", { intentId });
     }
     const fe = getFacilitatorResponseError(err);
+    await markIntent(store, intentId, { status: "released", note: `Settle failed${fe ? `: ${fe.message}` : ""}`.slice(0, 500) });
     return errorResponse(502, "PAYMENT_FAILED", `Settlement failed${fe ? `: ${fe.message}` : ""}.`);
   }
 
   if (!settled.success) {
+    await markIntent(store, intentId, { status: "released", note: `Settle refused: ${settled.errorReason ?? "unknown"}`.slice(0, 500) });
     const { status, headers, body } = settled.response;
     return Response.json(body ?? { ok: false, code: "PAYMENT_FAILED", message: settled.errorReason }, { status, headers: { ...headers, ...NO_STORE } });
   }
 
-  // EIP-3009 payloads carry the signer as authorization.from; use it if the facilitator omits `payer`.
-  const authFrom = (result.paymentPayload.payload as { authorization?: { from?: unknown } }).authorization?.from;
-  const payer = [settled.payer, authFrom].find((p): p is string => typeof p === "string" && /^0x[0-9a-fA-F]{40}$/.test(p));
+  // Use the verified EIP-3009 signer if the facilitator omits `payer`.
+  const payer = [settled.payer, verifiedPayer].find((p): p is string => typeof p === "string" && /^0x[0-9a-fA-F]{40}$/.test(p));
   const settlement: Settlement = {
     txHash: /^0x[0-9a-fA-F]{64}$/.test(settled.transaction) ? (settled.transaction as `0x${string}`) : null,
     transaction: settled.transaction,
@@ -256,18 +305,32 @@ export async function handlePaidRequest<T>(
     payTo: cfg.payTo,
   };
 
-  try {
-    const out = await opts.fulfil(prepared.value, settlement);
-    return Response.json(out.body, { status: out.status, headers: { ...settled.headers, ...NO_STORE } });
-  } catch (err) {
-    // Funds moved but we could not record it. Say so, with the hash, and log for reconciliation.
-    console.error("[x402] settled but failed to persist", { kind: opts.kind, transaction: settled.transaction, payer: settled.payer, err });
-    return errorResponse(
-      500,
-      "INTERNAL",
-      "Payment settled on Celo but PocketLab could not record it. Keep this tx hash; the order will be reconciled.",
-      { txHash: settlement.txHash ?? settled.transaction },
-      settled.headers,
-    );
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= FULFIL_ATTEMPTS; attempt++) {
+    try {
+      const out = await opts.fulfil(prepared.value, settlement, intentId);
+      return Response.json(out.body, { status: out.status, headers: { ...settled.headers, ...NO_STORE } });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < FULFIL_ATTEMPTS) await sleep(250 * attempt);
+    }
   }
+
+  // Funds moved but we could not record the result. The intent written before
+  // settlement still holds the payer, amount and order input; mark it with the
+  // hash so `POST /api/admin/reconcile` can replay it, and log everything.
+  const marked = await markIntent(store, intentId, {
+    status: "settled_unrecorded",
+    txHash: settlement.txHash ?? undefined,
+    facilitatorTransaction: settlement.transaction.slice(0, 200),
+    note: `Recording failed after ${FULFIL_ATTEMPTS} attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`.slice(0, 500),
+  });
+  console.error("[x402-recovery] settled but not recorded", JSON.stringify({ kind: opts.kind, intentId, intentMarked: marked, transaction: settled.transaction, payer: settlement.payer, amount: settlement.amountAtomic, asset: asset.address }), lastErr);
+  return errorResponse(
+    500,
+    "INTERNAL",
+    "Payment settled on Celo but PocketLab could not record it. It is kept as a recovery record and will be reconciled; keep this tx hash and do not pay again.",
+    { txHash: settlement.txHash ?? settled.transaction, intentId, recovery: marked ? "settled_unrecorded" : "logged" },
+    settled.headers,
+  );
 }

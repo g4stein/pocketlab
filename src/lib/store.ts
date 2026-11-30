@@ -290,6 +290,91 @@ export const AltanaProofSchema = z.object({
 });
 export type AltanaProof = z.infer<typeof AltanaProofSchema>;
 
+/** How long a pre-settlement reservation blocks a competing payment for the same order. */
+export const PAYMENT_INTENT_TTL_MS = 3 * 60_000;
+
+/**
+ * A paid x402 request, written BEFORE settlement (after the facilitator verified
+ * the signed payment), so that:
+ *   - two concurrent payments for the same unlock or retest cannot both settle;
+ *   - a settlement whose result could not be stored still leaves a record with
+ *     the payer, amount and order input, which `POST /api/admin/reconcile` replays.
+ */
+export const PaymentIntentSchema = z.object({
+  id: z.string(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+  kind: z.enum(["order", "retest", "unlock"]),
+  /** What the reservation locks: the case id (unlock), the original case id (retest), or the intent id (new order). */
+  key: z.string().max(100),
+  payer: Address,
+  payTo: Address,
+  /** x402 asset contract the payer signed for. */
+  asset: Address,
+  amountAtomic: UintString,
+  /** JSON of the validated order input, so a reconcile can apply it later. */
+  input: z.string().max(8192),
+  status: z.enum([
+    /** Verified and reserved; settlement not finished. Stops blocking after `expiresAt`. */
+    "reserved",
+    /** Settled and recorded. */
+    "settled",
+    /** Settlement failed or was never attempted. Nothing was charged. */
+    "released",
+    /** Settlement timed out: the payment may have landed. Reconcile with the tx hash. */
+    "indeterminate",
+    /** Settled on Celo, but the order/unlock could not be stored. Reconcile replays it. */
+    "settled_unrecorded",
+    /** Settled, but the order could not be applied (e.g. a lost retest race). Owed back to the payer. */
+    "refund_owed",
+  ]),
+  expiresAt: IsoDate,
+  txHash: TxHash.optional(),
+  facilitatorTransaction: z.string().max(200).optional(),
+  caseId: z.string().optional(),
+  receiptId: z.string().optional(),
+  note: z.string().max(500).optional(),
+});
+export type PaymentIntent = z.infer<typeof PaymentIntentSchema>;
+
+/**
+ * The tester payout for one accepted run, executed by the agent through the
+ * Altana session key (USD₮ transfer, or Textile FX swap + local transfer).
+ */
+export const PayoutSchema = z.object({
+  id: z.string(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+  caseId: z.string(),
+  runId: z.string(),
+  submissionId: z.string(),
+  /** The address the tester signed into the Self-gated manifest. */
+  recipient: Address,
+  token: PayoutTokenSchema,
+  /** USD₮ atomic units the payout is funded with (the order's settled x402 amount). */
+  amountUsdt: UintString,
+  status: z.enum([
+    /** Running now. Blocks a second run until `leaseUntil`. */
+    "processing",
+    "paid",
+    /** Textile swap landed, local-token transfer did not. A retry sends only the transfer. */
+    "partial",
+    /** Refused or failed before anything was broadcast. Safe to retry. */
+    "failed",
+    /** A tx may have been broadcast without a confirmed result. An operator checks Celoscan first. */
+    "needs_review",
+  ]),
+  attempts: z.number().int().nonnegative(),
+  leaseUntil: IsoDate.optional(),
+  swapTxHash: TxHash.optional(),
+  payoutTxHash: TxHash.optional(),
+  /** Local-token atomic amount received from the swap and sent to the tester. */
+  receivedAtomic: UintString.optional(),
+  ripioUrl: z.url().optional(),
+  error: z.object({ code: z.string().max(64), message: z.string().max(1000) }).optional(),
+});
+export type Payout = z.infer<typeof PayoutSchema>;
+
 export const DatabaseSchema = z.object({
   version: z.literal(1),
   cases: z.array(QACaseSchema),
@@ -302,6 +387,9 @@ export const DatabaseSchema = z.object({
   jobClaims: z.array(JobClaimSchema).default([]),
   /** Added in Task 4. */
   altanaProofs: z.array(AltanaProofSchema).default([]),
+  /** Added with private unlocks and auto-payouts. */
+  paymentIntents: z.array(PaymentIntentSchema).default([]),
+  payouts: z.array(PayoutSchema).default([]),
 });
 export type Database = z.infer<typeof DatabaseSchema>;
 
@@ -315,6 +403,8 @@ export const emptyDatabase = (): Database => ({
   altanaSessions: [],
   jobClaims: [],
   altanaProofs: [],
+  paymentIntents: [],
+  payouts: [],
 });
 
 /* -------------------------------------------------------------------------- */
