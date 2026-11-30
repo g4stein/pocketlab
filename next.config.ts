@@ -1,8 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
+  /** Standard agent-card discovery path, served by the same route handler as /api/agent-card.json. */
+  async rewrites() {
+    return [{ source: "/.well-known/agent-card.json", destination: "/api/agent-card.json" }];
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {
