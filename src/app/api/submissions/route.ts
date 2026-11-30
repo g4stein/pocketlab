@@ -106,9 +106,10 @@ async function persist(m: Manifest, g: Extract<GateResult, { ok: true }>, clipUr
       submission: { id: out.submission.id, caseId: out.submission.caseId, runId: out.run.id, kind: out.run.kind, verdict: out.submission.verdict, failure: out.submission.failure ?? null },
       storage,
       tester: { selfAgentId: g.tester.selfAgentId, nullifierPrefix: nullifierPrefix(g.tester.humanNullifier) },
-      payout: { token: m.payoutToken, address: m.payoutAddress, status: "pending" },
+      // Paid automatically through the Altana session (and Textile FX for local tokens) when the buyer accepts.
+      payout: { token: m.payoutToken, address: m.payoutAddress, status: "awaiting_buyer_acceptance", trigger: `POST /api/orders/${m.jobId}/accept` },
       gate: toPublicLog(g.log),
-      next: { unlock: `/api/x402/results/${m.jobId}/unlock` },
+      next: { unlock: `/api/x402/results/${m.jobId}/unlock`, accept: `/api/orders/${m.jobId}/accept` },
     },
     201,
   );
