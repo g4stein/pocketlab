@@ -1,0 +1,257 @@
+"use client";
+
+import { ArrowUpRight } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { JudgeIllo } from "@/components/illos/PocketIllos";
+import { Illo } from "@/components/illos/Illo";
+import { useSystemStatus } from "@/components/status/StatusProvider";
+import { ApiNotice, CopyButton, PageHead, Status, TxRef } from "@/components/ui";
+import type { ApiError, BenchReceiptLine } from "@/lib/bench-model";
+import { CELO_ATTRIBUTION_TAG, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
+import { postJson } from "@/lib/client/api";
+import { useNow, useOrigin } from "@/lib/client/use-clock";
+import { addressUrl, countdown, erc8004ScanUrl, formatToken, formatUnits, isTxHash } from "@/lib/format";
+import { repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
+
+type CellTone = "ok" | "warn" | "bad" | "idle";
+
+function Cell({ code, title, tone, stateText, children }: { code: string; title: string; tone: CellTone; stateText: string; children: ReactNode }) {
+  return (
+    <section className="card flex min-w-0 flex-col">
+      <div className="card-head">
+        <h2 className="flex min-w-0 items-center gap-3 text-[17px]! leading-tight! tracking-[-0.015em]!">
+          <span className="label rounded-md border border-line-2 px-1.5 py-0.5 text-accent-ink!">{code}</span>
+          <span className="min-w-0">{title}</span>
+        </h2>
+        <Status tone={tone}>{stateText}</Status>
+      </div>
+      <div className="grid flex-1 content-start gap-3 p-5 sm:p-6">{children}</div>
+    </section>
+  );
+}
+
+function Row({ k, children, copy }: { k: string; children: ReactNode; copy?: string | null }) {
+  return (
+    <div className="grid grid-cols-[minmax(96px,32%)_minmax(0,1fr)_auto] items-start gap-3 border-t border-line pt-3 first:border-t-0 first:pt-0">
+      <span className="label pt-0.5">{k}</span>
+      <span className="min-w-0 font-mono text-[13px] break-all">{children}</span>
+      {copy ? <CopyButton value={copy} /> : <span />}
+    </div>
+  );
+}
+
+function ExtLink({ href, children }: { href: string | null; children: ReactNode }) {
+  if (!href) return <span className="text-ink-3">{children}</span>;
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="underline decoration-line-2 underline-offset-3 hover:decoration-ink">
+      {children}
+      <ArrowUpRight size={12} aria-hidden className="ml-0.5 inline" />
+    </a>
+  );
+}
+
+const NOT_SET = <span className="text-ink-3">Not set</span>;
+
+function ReceiptSummary({ line }: { line: BenchReceiptLine | null }) {
+  if (!line) return <TxRef hash={null} />;
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {line.amount && <span>{formatToken(line.amount, line.token)}</span>}
+      <TxRef hash={line.txHash} attributionVerified={line.attributionVerified} compact />
+    </span>
+  );
+}
+
+function TagVerifier() {
+  const [hash, setHash] = useState("");
+  const [result, setResult] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const valid = isTxHash(hash);
+
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!valid) return;
+        setBusy(true);
+        const r = await postJson("/api/verify-tag", { hash });
+        setBusy(false);
+        setResult(r.ok ? null : r.error);
+      }}
+    >
+      <label className="label" htmlFor="tag-hash">
+        Paste any Celo mainnet tx hash
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="tag-hash"
+          className="field field-mono"
+          value={hash}
+          onChange={(e) => {
+            setHash(e.target.value.trim());
+            setResult(null);
+          }}
+          placeholder="0x… (64 hex characters)"
+          spellCheck={false}
+          autoComplete="off"
+          aria-invalid={hash.length > 0 && !valid}
+        />
+        <button type="submit" className="btn shrink-0" disabled={!valid || busy}>
+          {busy ? "…" : "Verify"}
+        </button>
+      </div>
+      <dl className="src-card grid max-w-none! grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-mono text-[13px]">
+        <dt className="text-ink-3">Expect</dt>
+        <dd>{CELO_ATTRIBUTION_TAG}</dd>
+        <dt className="text-ink-3">Decoded</dt>
+        <dd className="text-ink-3">{result ? "— decoder not wired" : "—"}</dd>
+        <dt className="text-ink-3">Match</dt>
+        <dd className="text-ink-3">—</dd>
+      </dl>
+      {result && <ApiNotice error={result} />}
+    </form>
+  );
+}
+
+export function JudgeVerifier() {
+  const { status, loading, error } = useSystemStatus();
+  const now = useNow();
+  const origin = useOrigin();
+  const s = status;
+  const altana = s?.altana ?? null;
+  const usdtCap = altana?.spendCaps.find((c) => c.tokenLabel === "USD₮");
+  const payToMatches = s?.agentWallet && s.payTo && s.agentWallet.toLowerCase() === s.payTo.toLowerCase();
+
+  const curls = [
+    `curl -s ${origin}/api/system/status`,
+    `curl -s ${origin}/api/cases`,
+    `curl -s -X POST ${origin}/api/verify-tag -H 'content-type: application/json' -d '{"hash":"0x<celo-tx-hash>"}'`,
+    `curl -s -X POST ${origin}/api/self/test-gate`,
+    ...(s?.selfAgentId ? [`curl -s ${selfAgentInfoUrl(s.selfAgentId)}`] : []),
+  ];
+
+  return (
+    <div className="wrap pb-16">
+      <PageHead
+        no="04"
+        kicker="Judge verifier · one-screen audit"
+        title="Every claim,"
+        muted="with the value behind it."
+        sub={
+          <>
+            Live values from <span className="font-mono text-[15px]">/api/system/status</span> and <span className="font-mono text-[15px]">src/lib/celo-config.ts</span>. Anything not configured says
+            Not set, never a placeholder.
+          </>
+        }
+        aside={<Status tone={error ? "bad" : s ? "ok" : "warn"}>{loading ? "Reading…" : error ? `Error: ${error}` : `Read ${s?.generatedAt.slice(11, 19)} UTC`}</Status>}
+      />
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2 2xl:grid-cols-3">
+        <Cell code="J1" title="Single agent wallet" tone={s?.agentWallet ? "ok" : "warn"} stateText={s?.agentWallet ? "Configured" : "Not set"}>
+          <Row k="Address" copy={s?.agentWallet}>
+            {s?.agentWallet ? <ExtLink href={addressUrl(s.agentWallet)}>{s.agentWallet}</ExtLink> : NOT_SET}
+          </Row>
+          <Row k="Roles">
+            <span className="font-sans text-[14px]">Altana smart wallet · Keystore XP · ERC-8004 owner · x402 PayTo</span>
+          </Row>
+          <Row k="x402 PayTo">
+            {s?.payTo ?? NOT_SET}
+            {s?.payTo && <span className={payToMatches ? "text-accent-ink" : "text-fail"}>{payToMatches ? " · same as agent wallet" : " · differs from agent wallet"}</span>}
+          </Row>
+        </Cell>
+
+        <Cell code="J2" title="ERC-8004 identity" tone={s?.erc8004AgentId ? "ok" : "warn"} stateText={s?.erc8004AgentId ? "Registered" : "Pending"}>
+          <Row k="Agent ID" copy={s?.erc8004AgentId}>
+            {s?.erc8004AgentId ? <ExtLink href={erc8004ScanUrl(s.erc8004AgentId)}>#{s.erc8004AgentId} on 8004scan</ExtLink> : NOT_SET}
+          </Row>
+          <Row k="Registry" copy={CONTRACTS.erc8004IdentityRegistry}>
+            <ExtLink href={addressUrl(CONTRACTS.erc8004IdentityRegistry)}>{CONTRACTS.erc8004IdentityRegistry}</ExtLink>
+          </Row>
+        </Cell>
+
+        <Cell code="J3" title="ERC-8021 tag verifier" tone="warn" stateText="Decoder · Task 3">
+          <Row k="Tag" copy={CELO_ATTRIBUTION_TAG}>
+            {CELO_ATTRIBUTION_TAG}
+          </Row>
+          <TagVerifier />
+        </Cell>
+
+        <Cell code="J4" title="Self Agent ID" tone={s?.selfAgentId ? "ok" : "warn"} stateText={s?.selfAgentId ? "Registered" : "Pending"}>
+          <Row k="agentId" copy={s?.selfAgentId}>
+            {s?.selfAgentId ? <ExtLink href={selfAgentInfoUrl(s.selfAgentId)}>{s.selfAgentId} · agent-api.self.xyz</ExtLink> : NOT_SET}
+          </Row>
+          <Row k="sybilLimit">{s?.sybilLimit ?? 5} agents per human · 1 first-attempt reward per nullifier</Row>
+          <Row k="Network">{s?.selfNetwork ?? "mainnet"}</Row>
+          <Row k="Gate code" copy={`${SELF_GATE_REF.path}:${SELF_GATE_REF.line}`}>
+            <ExtLink href={repoBlobUrl(SELF_GATE_REF)}>
+              {SELF_GATE_REF.path}:{SELF_GATE_REF.line}
+            </ExtLink>
+            {SELF_GATE_REF.state === "stub" && <span className="text-warn"> · stub</span>}
+          </Row>
+        </Cell>
+
+        <Cell code="J5" title="Altana session" tone={altana?.status === "active" ? "ok" : altana ? "bad" : "warn"} stateText={altana ? altana.status : "No session"}>
+          <Row k="Spend cap">{usdtCap ? `${formatUnits(usdtCap.limit, 6)} USD₮ / ${usdtCap.period}` : NOT_SET}</Row>
+          <Row k="Allowlist">{altana?.allowlist.length ? altana.allowlist.map((a) => a.label).join(" · ") : NOT_SET}</Row>
+          <Row k="Expiry">
+            {altana ? `${new Date(altana.expiry * 1000).toISOString().replace(".000", "")}${now ? ` · ${countdown(altana.expiry - now / 1000)} left` : ""}` : NOT_SET}
+          </Row>
+          <Row k="Grant tx">
+            <TxRef hash={altana?.grantTxHash} compact />
+          </Row>
+          <Row k="Revoke tx">
+            <TxRef hash={altana?.revokeTxHash} compact />
+          </Row>
+          <Row k="Post-revoke">
+            <span className="text-warn">Blocked-payment proof awaiting · Task 4</span>
+          </Row>
+        </Cell>
+
+        <Cell code="J6" title="Textile FX corridor" tone={s?.latestTextileSwap ? "ok" : "warn"} stateText={s?.latestTextileSwap ? "Settled" : "Awaiting"}>
+          <Row k="Corridors">USD₮ to and from {PAYOUT_LOCAL_TOKENS.map((t) => TOKENS[t].displaySymbol).join(" · ")}</Row>
+          <Row k="Reactor" copy={CONTRACTS.textileLimitOrderReactor}>
+            <ExtLink href={addressUrl(CONTRACTS.textileLimitOrderReactor)}>LimitOrderReactor {CONTRACTS.textileLimitOrderReactor}</ExtLink>
+          </Row>
+          <Row k="Latest swap">
+            <ReceiptSummary line={s?.latestTextileSwap ?? null} />
+          </Row>
+          <Row k="External payout">
+            <ReceiptSummary line={s?.latestExternalPayout ?? null} />
+          </Row>
+          <Row k="RFQ API">{SERVICES.textileApiV2Url}</Row>
+        </Cell>
+      </div>
+
+      <section className="band on-dark mt-12! rounded-3xl px-5 py-10! sm:px-10" aria-labelledby="curl-title">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center">
+          <div>
+            <p className="chapter-no">
+              <span>CLI</span>Test the endpoints yourself
+            </p>
+            <h2 id="curl-title" className="mt-4 text-[clamp(28px,3.2vw,40px)]!">
+              Copy a command. <span className="muted">A 501 means not wired yet, by design.</span>
+            </h2>
+            <div className="mt-6 hidden max-w-[420px] rounded-2xl border border-band-line p-3 lg:block">
+              <Illo label="Isometric: a scanner reads a ledger sheet and a check mark appears.">
+                <JudgeIllo />
+              </Illo>
+            </div>
+          </div>
+          <ul className="grid min-w-0 gap-2">
+            {curls.map((c) => (
+              <li key={c} className="flex min-w-0 items-center gap-2 rounded-xl border border-band-line bg-band-2 p-2 pl-4">
+                <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap text-band-ink [scrollbar-width:none]">
+                  <span className="text-band-ink-2">$ </span>
+                  {c}
+                </code>
+                <CopyButton value={c} className="border-band-line! text-band-ink! hover:bg-band!" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    </div>
+  );
+}

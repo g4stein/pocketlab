@@ -1,0 +1,153 @@
+/** Maps store records into the client-safe bench view models. */
+import "server-only";
+
+import type {
+  BenchCase,
+  BenchDevice,
+  BenchReceiptLine,
+  BenchRun,
+  NetworkProfile,
+} from "@/lib/bench-model";
+import { ripioRampUrl } from "@/lib/ripio";
+import type { Database, QACase, ReceiptEvent, TestRun } from "@/lib/store";
+
+const byCreatedAt = <T extends { createdAt: string }>(a: T, b: T) => a.createdAt.localeCompare(b.createdAt);
+
+function deviceFor(c: QACase): BenchDevice {
+  return {
+    platform: c.platform,
+    viewport: c.targetDevice?.viewport ?? "360x800",
+    network: (c.targetDevice?.network ?? "3g") as NetworkProfile,
+  };
+}
+
+/** Only https clips (or same-origin paths) are rendered in a <video>. */
+function safeClipUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return url.startsWith("/") && !url.startsWith("//") ? url : null;
+  }
+}
+
+function toBenchRun(db: Database, c: QACase, run: TestRun, label: string): BenchRun {
+  const sub = db.submissions
+    .filter((s) => s.runId === run.id)
+    .sort(byCreatedAt)
+    .at(-1);
+  const base = deviceFor(c);
+  return {
+    id: run.id,
+    label,
+    kind: run.kind,
+    verdict: sub?.verdict ?? null,
+    clipUrl: sub ? safeClipUrl(sub.clipUrl) : null,
+    durationSec: sub?.clipDurationSec ?? 0,
+    failure: sub?.failure ?? null,
+    passAtSec: sub?.verdict === "pass" ? sub.clipDurationSec : null,
+    device: {
+      ...base,
+      platform: sub?.device.platform ?? base.platform,
+      model: sub?.device.model,
+    },
+    tester: { selfAgentId: run.selfAgentId, humanNullifier: run.humanNullifier },
+  };
+}
+
+function latestRun(db: Database, caseId: string, kind: TestRun["kind"]): TestRun | undefined {
+  return db.runs
+    .filter((r) => r.caseId === caseId && r.kind === kind)
+    .sort(byCreatedAt)
+    .at(-1);
+}
+
+const STEP_LABEL: Record<ReceiptEvent["kind"], string> = {
+  buy_call: "PRE-FLIGHT",
+  x402_payment_received: "X402",
+  x402_payment_sent: "X402 · SENT",
+  payout_transfer: "PAYOUT",
+  textile_swap: "TEXTILE FX",
+  erc8004_register: "ERC-8004",
+  altana_wallet_created: "ALTANA · WALLET",
+  altana_session_granted: "ALTANA · GRANT",
+  altana_session_revoked: "ALTANA · REVOKE",
+  altana_execute: "ALTANA · EXECUTE",
+};
+
+const TITLE: Record<ReceiptEvent["kind"], string> = {
+  buy_call: "usebuy.ai pre-flight call",
+  x402_payment_received: "Test commissioned over x402",
+  x402_payment_sent: "x402 payment sent",
+  payout_transfer: "Tester payout",
+  textile_swap: "Textile FX conversion",
+  erc8004_register: "ERC-8004 identity registered",
+  altana_wallet_created: "Altana wallet created",
+  altana_session_granted: "Session key granted",
+  altana_session_revoked: "Session key revoked",
+  altana_execute: "Altana session call",
+};
+
+export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptLine {
+  const rampUrl = r.kind === "payout_transfer" && r.txHash
+    ? ripioRampUrl({ token: r.token, amount: r.amount, address: r.to })
+    : null;
+  return {
+    id: r.id,
+    step: runLabel && (r.kind === "x402_payment_received" || r.kind === "payout_transfer")
+      ? `${STEP_LABEL[r.kind]} · ${runLabel}`
+      : STEP_LABEL[r.kind],
+    title: TITLE[r.kind],
+    detail: r.meta?.detail,
+    token: r.token,
+    amount: r.amount,
+    txHash: r.txHash ?? null,
+    attributionVerified: r.attributionVerified,
+    attributionCodes: r.attributionCodes,
+    status: r.txHash ? "settled" : "awaiting",
+    rampUrl,
+    createdAt: r.createdAt,
+  };
+}
+
+export function listBenchCases(db: Database): BenchCase[] {
+  const originals = db.cases.filter((c) => !c.retestOfCaseId);
+  return originals
+    .map((c): BenchCase => {
+      const retests = db.cases.filter((r) => r.retestOfCaseId === c.id).sort(byCreatedAt);
+      const retest = retests.at(-1);
+      const firstRun = latestRun(db, c.id, "first_attempt");
+      const retestRun = retest ? latestRun(db, retest.id, "retest") : undefined;
+
+      const caseIds = new Set([c.id, ...retests.map((r) => r.id)]);
+      const caseReceipts = db.receipts
+        .filter((r) => r.caseId && caseIds.has(r.caseId))
+        .sort(byCreatedAt)
+        .map((r) => toReceiptLine(r, r.caseId === c.id ? "RUN #01" : "RUN #02"));
+      const revoke = db.receipts
+        .filter((r) => r.kind === "altana_session_revoked" && r.createdAt >= c.createdAt)
+        .sort(byCreatedAt)
+        .at(-1);
+
+      const funding = c.fundingReceiptId ? db.receipts.find((r) => r.id === c.fundingReceiptId) : undefined;
+
+      return {
+        id: c.id,
+        source: "store",
+        fundedOnchain: Boolean(funding?.txHash),
+        title: c.task.length > 64 ? `${c.task.slice(0, 63)}…` : c.task,
+        requesterName: c.requesterName ?? null,
+        requesterAgentAddress: c.requesterAgentAddress,
+        releaseUrl: c.releaseUrl,
+        task: c.task,
+        device: deviceFor(c),
+        rewardUsdt: c.rewardUsdt,
+        status: retest?.status ?? c.status,
+        before: firstRun ? toBenchRun(db, c, firstRun, "RUN #01") : null,
+        after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02") : null,
+        receipts: revoke ? [...caseReceipts, toReceiptLine(revoke)] : caseReceipts,
+        createdAt: c.createdAt,
+      };
+    })
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+}
