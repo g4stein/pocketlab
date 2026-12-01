@@ -13,6 +13,7 @@ import {
   GuardNotTriggeredError,
   AltanaRefusalError,
   runOverCapProbe,
+  sessionStateFromGrant,
   type AltanaRuntimeDeps,
   type SessionExecutor,
 } from "@/lib/altana";
@@ -304,5 +305,17 @@ describe("Altana runtime (fakes)", () => {
     );
     assert.equal(exec.executes, 0);
     assert.equal((await store.read()).altanaProofs[0]?.code, "OVER_CAP_REVERT");
+  });
+});
+
+describe("sessionStateFromGrant", () => {
+  it("stores the permissions the grant actually returned (e.g. an SDK-added fee cap), not only the requested policy", () => {
+    const p = policy();
+    const extra = { token: TOKENS.USDC.address, limit: BigInt(1_000_000), period: "day" as const };
+    const granted = { walletAddress: WALLET, publicKey: `0x04${"ab".repeat(64)}`, expiry: p.expiry, permissions: { calls: p.permissions.calls, spend: [...p.permissions.spend, extra] } };
+    const state = sessionStateFromGrant({ session: granted as unknown as Parameters<typeof sessionStateFromGrant>[0]["session"], keyId: hash(0xa1), keyHash: hash(0xa2), policy: p, nowIso: new Date(NOW).toISOString() });
+    assert.equal(state.permissions.spend.length, p.permissions.spend.length + 1);
+    assert.deepEqual(state.permissions.spend.at(-1), { token: TOKENS.USDC.address, limit: "1000000", period: "day" });
+    assert.equal(state.permissions.calls.length, p.permissions.calls.length);
   });
 });

@@ -83,8 +83,17 @@ if (attributionTag(ALTANA_CODES).toLowerCase() !== encodeAttributionSuffix(ALTAN
   throw new Error("Altana attribution tag does not match toDataSuffix(['altana', CELO_ATTRIBUTION_TAG]); refusing to load");
 }
 
-/** Relay fees are paid in USD₮ and count against the USD₮ cap. */
+/** Session-key relay fees are paid in USD₮ and count against the USD₮ cap. */
 export const ALTANA_FEE_TOKEN: Address = TOKENS.USDT.address;
+
+/**
+ * Owner (admin-key) actions, grant and revoke, name no fee token, so the relay
+ * charges whichever accepted token the wallet holds (CELO or a stablecoin).
+ * Naming a token here would also make the SDK add a fee spend cap for it to the
+ * SESSION's permissions (`permissionsWithFeeCaps`); leaving it out keeps the
+ * granted permissions exactly the policy we built (USD₮ is already capped there).
+ */
+export const OWNER_FEE_TOKEN: undefined = undefined;
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                      */
@@ -159,7 +168,7 @@ export function getAltanaAdminClient(adminPrivateKey: string, env: NodeJS.Proces
     permissions: policy.permissions,
     expiry: policy.expiry,
     sessionSigner,
-    feeToken: ALTANA_FEE_TOKEN,
+    feeToken: OWNER_FEE_TOKEN,
   });
   return {
     client,
@@ -169,9 +178,9 @@ export function getAltanaAdminClient(adminPrivateKey: string, env: NodeJS.Proces
     quoteGrantSession: (policy: SessionPolicy, sessionSigner: Signer) => client.quoteGrantSession(grantArgs(policy, sessionSigner)),
     grantSession: (policy: SessionPolicy, sessionSigner: Signer, onStatus?: (s: GrantSessionStatus) => void) =>
       client.grantSession({ ...grantArgs(policy, sessionSigner), onStatus }),
-    quoteRevokeSession: (publicKey: Hex) => client.quoteRevokeSession({ wallet, signer, session: publicKey, feeToken: ALTANA_FEE_TOKEN }),
+    quoteRevokeSession: (publicKey: Hex) => client.quoteRevokeSession({ wallet, signer, session: publicKey, feeToken: OWNER_FEE_TOKEN }),
     revokeSession: (publicKey: Hex, onStatus?: (s: RevokeSessionStatus) => void) =>
-      client.revokeSession({ wallet, signer, session: publicKey, feeToken: ALTANA_FEE_TOKEN, onStatus }),
+      client.revokeSession({ wallet, signer, session: publicKey, feeToken: OWNER_FEE_TOKEN, onStatus }),
   };
 }
 export type AltanaAdminClient = ReturnType<typeof getAltanaAdminClient>;
@@ -238,6 +247,10 @@ export function sessionStateFromGrant(args: {
   nowIso?: string;
 }): AltanaSessionState {
   const at = args.nowIso ?? nowIso();
+  // Store what was actually granted (the SDK may add fee caps), so later executes
+  // rebuild a session whose permissions match the chain exactly.
+  const granted = args.session.permissions;
+  const perms = { calls: granted?.calls ?? args.policy.permissions.calls, spend: granted?.spend ?? args.policy.permissions.spend };
   return {
     id: newId("altana_session"),
     walletAddress: args.session.walletAddress,
@@ -246,8 +259,8 @@ export function sessionStateFromGrant(args: {
     keyHash: args.keyHash,
     expiry: args.policy.expiry,
     permissions: {
-      calls: args.policy.permissions.calls.map((c) => ({ ...("to" in c ? { to: c.to } : {}), ...("signature" in c ? { signature: c.signature } : {}) })),
-      spend: args.policy.permissions.spend.map((s) => ({ ...(s.token ? { token: s.token } : {}), limit: s.limit.toString(), period: s.period })),
+      calls: perms.calls.map((c) => ({ ...("to" in c ? { to: c.to } : {}), ...("signature" in c ? { signature: c.signature } : {}) })),
+      spend: perms.spend.map((s) => ({ ...(s.token ? { token: s.token } : {}), limit: s.limit.toString(), period: s.period })),
     },
     status: "active",
     ...(args.grantTxHash ? { grantTxHash: args.grantTxHash } : {}),

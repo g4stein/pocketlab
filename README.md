@@ -88,7 +88,7 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 107 tests in 28 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm test        # 108 tests in 29 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 
