@@ -13,7 +13,9 @@ import { beforeEach, describe, it } from "node:test";
 
 import { SelfAgent, SelfAgentVerifier } from "@selfxyz/agent-sdk";
 import { zeroPadValue } from "ethers";
-import { generatePrivateKey } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+
+import { signAgentRequest } from "@/lib/client/self-tester";
 
 import { verifyTesterAgentForJob, type GateDeps } from "@/lib/self-gate";
 import { MemoryAdapter, Store, type QACase } from "@/lib/store";
@@ -86,6 +88,17 @@ describe("verifyTesterAgentForJob", () => {
     assert.equal(db.jobClaims.length, 1);
     assert.equal(db.sybilLog.at(-1)?.decision, "allowed");
     assert.match(db.sybilLog.at(-1)?.codeRef ?? "", /^src\/lib\/self-gate\.ts:\d+$/);
+  });
+
+  it("accepts a request signed in the browser by the PocketLab tester page (same scheme as the SDK)", async () => {
+    const key = generatePrivateKey();
+    const browser = { privateKey: key, address: privateKeyToAccount(key).address, humanAddress: null, createdAt: new Date().toISOString() };
+    registry.set(zeroPadValue(browser.address, 32).toLowerCase(), { agentId: BigInt(201), nullifier: N2, agentCount: BigInt(1) });
+    const body = '{"jobId":"job_9"}';
+    const headers = await signAgentRequest(browser, "POST", URL_, body);
+    const r = await verifyTesterAgentForJob(new Request(URL_, { method: "POST", body, headers: { ...headers, "content-type": "application/json" } }), "job_9", false, { deps });
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.tester.agentAddress.toLowerCase(), browser.address.toLowerCase());
   });
 
   it("refuses an unsigned bot with 403 UNVERIFIED_AGENT and logs it", async () => {

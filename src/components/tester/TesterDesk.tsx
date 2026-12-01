@@ -4,24 +4,23 @@ import { ArrowUpRight, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { TesterIllo } from "@/components/illos/PocketIllos";
+import { SelfIdentity, type TesterIdentity } from "@/components/tester/SelfIdentity";
 import { Illo } from "@/components/illos/Illo";
 import { ApiNotice, CardHead, PageHead, Segmented, SourceBadge, Status } from "@/components/ui";
 import type { ApiError, BenchCase, TextileQuoteResponse } from "@/lib/bench-model";
 import { PAYOUT_LOCAL_TOKENS, TOKENS, type TokenSymbol } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
+import { signAgentRequest } from "@/lib/client/self-tester";
 import { useCases } from "@/lib/client/use-cases";
 import { formatToken, isAddress, networkLabel, timecode, viewportLabel } from "@/lib/format";
 import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
 import { isRipioToken } from "@/lib/ripio";
-import { MAX_CLIP_BYTES } from "@/lib/video";
+import { CLIP_EXT, MAX_CLIP_BYTES, MAX_MULTIPART_BYTES_ON_VERCEL, type ClipMime } from "@/lib/video";
 
 async function sha256Hex(file: File): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-
-/** Shell-quotes a value for the copyable tester:submit command. */
-const q = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
 
 const MAX_CLIP_MB = MAX_CLIP_BYTES / 1024 / 1024;
 const PAYOUT_TOKENS: TokenSymbol[] = ["USDT", ...PAYOUT_LOCAL_TOKENS];
@@ -41,26 +40,6 @@ function Step({ n, title, children, aside }: { n: string; title: string; childre
       <CardHead no={n} title={title} aside={aside} />
       <div className="p-5 sm:p-6">{children}</div>
     </section>
-  );
-}
-
-function SelfBadge({ preview }: { preview: boolean }) {
-  return (
-    <div className="grid gap-3 rounded-xl border border-line bg-bg p-4">
-      <Status tone={preview ? "warn" : "idle"}>{preview ? "Simulated identity · calibration" : "Signed by your tester agent · checked live on submit"}</Status>
-      <dl className="grid grid-cols-3 gap-3">
-        {[
-          ["agentId", preview ? "Preview" : "—"],
-          ["Nullifier", preview ? "Preview" : "—"],
-          ["Slot", preview ? "1/1 open" : "—"],
-        ].map(([k, v]) => (
-          <div key={k} className="min-w-0">
-            <dt className="label">{k}</dt>
-            <dd className={`mt-1 truncate font-mono text-[14px] ${k === "Slot" && preview ? "text-accent-ink" : ""}`}>{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
   );
 }
 
@@ -93,7 +72,13 @@ function QuoteView({ q }: { q: TextileQuoteResponse }) {
   );
 }
 
-type Slip = { kind: "preview"; lines: [string, string][] } | { kind: "error"; error: ApiError; command?: string };
+type Slip =
+  | { kind: "preview"; lines: [string, string][] }
+  | { kind: "error"; error: ApiError }
+  | { kind: "done"; submissionId: string; verdict: string; agentId: string | null; payoutLine: string };
+
+const toApiError = (status: number, body: unknown): ApiError =>
+  body && typeof body === "object" && "code" in body && "message" in body ? (body as ApiError) : { ok: false, code: "INTERNAL", message: `HTTP ${status}` };
 
 export function TesterDesk() {
   const { cases, loading } = useCases();
@@ -112,7 +97,8 @@ export function TesterDesk() {
   const [payoutAddress, setPayoutAddress] = useState("");
   const [quote, setQuote] = useState<{ token: TokenSymbol; state: "loading" | ApiError | TextileQuoteResponse } | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [identity, setIdentity] = useState<TesterIdentity>({ agent: null, agentId: null, verified: false });
   const urlRef = useRef<string | null>(null);
 
   useEffect(
@@ -154,7 +140,7 @@ export function TesterDesk() {
   const qs = quote && quote.token === token ? quote.state : null;
   const maxT = duration ?? 60;
   const addressOk = isAddress(payoutAddress);
-  const canSubmit = Boolean(clip) && (outcome === "pass" || failLabel.trim().length > 0) && (isPreview || addressOk);
+  const canSubmit = Boolean(clip) && (outcome === "pass" || failLabel.trim().length > 0) && (isPreview || (addressOk && identity.verified));
 
   async function submit() {
     if (!canSubmit) return;
@@ -171,38 +157,75 @@ export function TesterDesk() {
       });
       return;
     }
-    if (!clip) return;
-    setBusy(true);
-    const clipSha256 = await sha256Hex(clip.file);
-    const manifest = {
-      v: 1,
-      jobId: bounty.id,
-      verdict: outcome === "pass" ? "pass" : "fail",
-      ...(outcome === "bug" ? { failure: { atSec: Math.round(failAt * 10) / 10, label: failLabel.trim() } } : {}),
-      durationSec: duration ?? 0,
-      device: navigator.userAgent.slice(0, 100),
-      platform: /iPhone|iPad/.test(navigator.userAgent) ? "ios" : "android",
-      payoutAddress,
-      payoutToken: token,
-      mimeType: clip.file.type,
-      clipBytes: clip.size,
-      clipSha256,
-    };
-    // The browser holds no Self agent key, so this request is unsigned: the live gate answers 403 and logs it.
-    // The same manifest, signed by the tester agent, is what `npm run tester:submit` sends with the clip.
-    const r = await postJson("/api/submissions", manifest);
-    setBusy(false);
-    const command = [
-      "npm run tester:submit --",
-      `--job ${bounty.id}`,
-      `--clip ${q(clip.name)}`,
-      `--duration ${(duration ?? 0).toFixed(1)}`,
-      `--verdict ${manifest.verdict}`,
-      ...(outcome === "bug" ? [`--at ${failAt.toFixed(1)}`, `--label ${q(failLabel.trim())}`] : []),
-      `--payout ${payoutAddress}`,
-      `--currency ${token}`,
-    ].join(" ");
-    setSlip(r.ok ? null : { kind: "error", error: r.error, command });
+    if (!clip || !identity.agent) return;
+    const agent = identity.agent;
+    setSlip(null);
+    try {
+      setBusy("Hashing the recording…");
+      const clipSha256 = await sha256Hex(clip.file);
+      const mime = clip.file.type as ClipMime;
+      const manifest = {
+        v: 1,
+        jobId: bounty.id,
+        verdict: outcome === "pass" ? "pass" : "fail",
+        ...(outcome === "bug" ? { failure: { atSec: Math.round(failAt * 10) / 10, label: failLabel.trim() } } : {}),
+        durationSec: Math.max(0.1, Math.round((duration ?? 0) * 10) / 10),
+        device: navigator.userAgent.slice(0, 100),
+        platform: /iPhone|iPad/.test(navigator.userAgent) ? "ios" : "android",
+        payoutAddress,
+        payoutToken: token,
+        mimeType: mime,
+        clipBytes: clip.size,
+        clipSha256,
+      };
+      const submitUrl = `${window.location.origin}/api/submissions`;
+      let res: Response;
+      if (clip.size <= MAX_MULTIPART_BYTES_ON_VERCEL) {
+        // Small clip: one signed multipart request (the signature covers the manifest, which binds the clip's SHA-256).
+        setBusy("Signing and uploading…");
+        const manifestText = JSON.stringify(manifest);
+        const headers = await signAgentRequest(agent, "POST", submitUrl, manifestText);
+        const form = new FormData();
+        form.set("manifest", manifestText);
+        form.set("clip", clip.file, `clip.${CLIP_EXT[mime]}`);
+        res = await fetch(submitUrl, { method: "POST", headers, body: form });
+      } else {
+        // Larger clip: Self-signed upload token, direct upload to Vercel Blob, then a signed JSON manifest.
+        setBusy("Requesting an upload slot…");
+        const rand = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        const pathname = `clips/${bounty.id}/${rand}.${CLIP_EXT[mime]}`;
+        const multipart = clip.size > 5 * 1024 * 1024;
+        const tokenUrl = `${window.location.origin}/api/uploads/token`;
+        const tokenBody = JSON.stringify({ type: "blob.generate-client-token", payload: { pathname, multipart, clientPayload: JSON.stringify({ jobId: bounty.id, clipSha256 }) } });
+        const tokenRes = await fetch(tokenUrl, { method: "POST", headers: { ...(await signAgentRequest(agent, "POST", tokenUrl, tokenBody)), "content-type": "application/json" }, body: tokenBody });
+        const tokenJson = (await tokenRes.json().catch(() => null)) as { clientToken?: string } | null;
+        if (!tokenRes.ok || !tokenJson?.clientToken) {
+          setSlip({ kind: "error", error: toApiError(tokenRes.status, tokenJson) });
+          return;
+        }
+        setBusy("Uploading the recording…");
+        const { put } = await import("@vercel/blob/client");
+        const blob = await put(pathname, clip.file, { access: "public", token: tokenJson.clientToken, contentType: mime, multipart });
+        setBusy("Signing the report…");
+        const manifestText = JSON.stringify({ ...manifest, clipUrl: blob.url });
+        const headers = await signAgentRequest(agent, "POST", submitUrl, manifestText);
+        res = await fetch(submitUrl, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: manifestText });
+      }
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; submission?: { id: string; verdict: string } } | null;
+      if (res.ok && body?.submission) {
+        setSlip({
+          kind: "done",
+          submissionId: body.submission.id,
+          verdict: body.submission.verdict,
+          agentId: identity.agentId,
+          payoutLine: `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? " in USD₮" : ` as ${TOKENS[token].displaySymbol} via Textile FX`} to ${payoutAddress.slice(0, 6)}…${payoutAddress.slice(-4)}`,
+        });
+      } else setSlip({ kind: "error", error: toApiError(res.status, body) });
+    } catch (err) {
+      setSlip({ kind: "error", error: { ok: false, code: "INTERNAL", message: err instanceof Error ? err.message : String(err) } });
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -254,9 +277,9 @@ export function TesterDesk() {
             </p>
           </Step>
 
-          <Step n="2" title="Self Agent ID">
-            <SelfBadge preview={isPreview} />
-            <p className="mt-3 text-[14px] text-ink-2">A second agent of the same person shares this one slot.</p>
+          <Step n="2" title="Self Agent ID" aside={identity.verified ? <Status tone="ok">Verified</Status> : undefined}>
+            <SelfIdentity payoutAddress={payoutAddress} onPayoutAddress={setPayoutAddress} onChange={setIdentity} />
+            <p className="mt-3 text-[14px] text-ink-2">One first-attempt reward per person: a second agent of the same person shares the same slot.</p>
           </Step>
 
           <div className="panel-art hidden lg:block">
@@ -406,22 +429,34 @@ export function TesterDesk() {
           </Step>
 
           <div className="grid gap-3">
-            <button type="button" onClick={submit} disabled={!canSubmit || busy} className="btn h-14! w-full text-[16px]!">
-              {busy ? "Submitting…" : isPreview ? "Submit · preview receipt" : "Submit recording"}
+            <button type="button" onClick={submit} disabled={!canSubmit || Boolean(busy)} className="btn h-14! w-full text-[16px]!">
+              {busy ?? (isPreview ? "Submit · preview receipt" : "Submit recording")}
             </button>
             {!canSubmit && (
               <p className="text-center text-[13px] text-ink-3">
-                {!clip ? "Add a recording to continue." : outcome === "bug" && !failLabel.trim() ? "Describe what broke." : "Add a valid payout address."}
+                {!clip ? "Add a recording to continue." : outcome === "bug" && !failLabel.trim() ? "Describe what broke." : !addressOk && !isPreview ? "Add a valid payout address." : "Verify your tester ID with Self (step 2)."}
               </p>
             )}
             {slip?.kind === "error" && <ApiNotice error={slip.error} />}
-            {slip?.kind === "error" && slip.command && (
-              <div className="grid gap-2 rounded-xl border border-line bg-bg p-4 text-[14px]">
-                <span className="label">Submit with your Self-verified tester agent</span>
-                <p className="text-ink-2">
-                  Uploads need a signature from your Self Agent ID key, which this page never holds. Run this where the key lives (.env.local), with the same clip:
-                </p>
-                <code className="block overflow-x-auto rounded-lg bg-bg-2 px-3 py-2 font-mono text-[12px] whitespace-pre">{slip.command}</code>
+            {slip?.kind === "done" && (
+              <div role="status" className="card swap p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">Recording submitted</span>
+                  <Status tone="ok">Self-verified</Status>
+                </div>
+                <dl className="mt-4 grid gap-2 text-[14px]">
+                  {[
+                    ["Submission", slip.submissionId],
+                    ["Verdict", slip.verdict],
+                    ["Tester", slip.agentId ? `Self Agent ID #${slip.agentId}` : "—"],
+                    ["Payout", `${slip.payoutLine}, sent automatically when the buyer accepts your run`],
+                  ].map(([k, v]) => (
+                    <div key={k} className="grid grid-cols-[96px_1fr] gap-3 border-t border-line pt-2">
+                      <dt className="label pt-0.5">{k}</dt>
+                      <dd className="break-words">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
               </div>
             )}
             {slip?.kind === "preview" && (
