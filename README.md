@@ -30,6 +30,7 @@ Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x40
   - Every call goes through the session key's caps, allowlist and expiry. The payout state (`paid`, `failed`, `partial`, `needs_review`) is stored. Calling accept again retries a payout that failed before broadcasting, or sends only the transfer after a partial swap.
   - Local-token payouts on Vercel need `TEXTILE_API_KEY` (the keyless TakerControl proof needs the admin key, which never runs on Vercel). The agent wallet must hold USD₮ for the payout: a buyer who pays in USDC or USA₮ funds the wallet in that token.
 - **Self Agent ID Sybil gate.** Tester requests must be signed by a Self-registered agent. `SELF_MAX_AGENTS_PER_HUMAN` must be between `2` and `100`. One first-attempt reward is allowed per human nullifier. Responses: `200` allowed, `403` unverified agent, `429` the same human's other agent already took the job.
+- **Browser tester flow on `/tester`.** The page creates the tester's agent key in the browser (localStorage, with a "Back up key" button), links it to the tester's wallet (the payout address) and shows the Self Agent ID registration as a QR code on desktop or an "open the Self app" button on a phone (linked mode, `minimumAge: 18`, so a chip passport or an Aadhaar works). It polls `GET /api/self/agent?address=` until the agent is verified on Celo, then signs the submission in the browser with the SDK's own signing functions: multipart up to 4 MB, otherwise a Self-signed Blob upload token, a direct upload and a signed manifest.
 - **Textile FX RFQ v2.**
   - USD₮ is converted to cNGN, wARS, wBRL, wMXN, wCOP or IDRX.
   - Requests always send `includeAttribution: false`, so Altana's tag is the only one on the swap.
@@ -92,7 +93,7 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 118 tests in 31 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm test        # 119 tests in 31 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 
