@@ -178,6 +178,30 @@ describe("recordVerifiedRevoke", () => {
     const db = await store.read();
     assert.equal(db.receipts.filter((r) => r.kind === "altana_session_revoked" && r.txHash === hash(9)).length, 1);
   });
+
+  // Altana admin actions are untagged and sent by the relay's executor.
+  const untagged = (h: `0x${string}`) => tagOk(h, { verdict: "untagged", codes: [], sender: null, credited: false, tagPresent: false, combinedAltana: false, lastCodeIsOurs: false, from: OTHER });
+  const accountLog = { address: WALLET, topics: [hash(0x77)] as [`0x${string}`], data: "0x" as `0x${string}` };
+
+  it("accepts an untagged revoke when the receipt holds an event from the agent wallet's account", async () => {
+    const store = await seed();
+    const s = await recordVerifiedRevoke(hash(9), { store, verifyTag: async (h) => untagged(h), hasKey: async () => false, wallet: WALLET, nowMs: () => Date.now(), waitForReceipt: async () => ({ status: "success", logs: [accountLog] }) });
+    assert.equal(s.status, "revoked");
+    const r = (await store.read()).receipts.find((x) => x.kind === "altana_session_revoked");
+    assert.equal(r?.attributionVerified, false);
+    assert.deepEqual(r?.attributionCodes, []);
+    assert.match(r?.meta?.detail ?? "", /no ERC-8021 tag/);
+  });
+
+  it("refuses an untagged tx with no event from the agent wallet", async () => {
+    const store = await seed();
+    const otherLog = { ...accountLog, address: OTHER };
+    await assert.rejects(
+      () => recordVerifiedRevoke(hash(9), { store, verifyTag: async (h) => untagged(h), hasKey: async () => false, wallet: WALLET, nowMs: () => Date.now(), waitForReceipt: async () => ({ status: "success", logs: [otherLog] }) }),
+      (e: unknown) => e instanceof TxCheckError && e.status === 422,
+    );
+    assert.equal((await store.read()).altanaSessions[0].status, "active");
+  });
 });
 
 /* -------------------------------------------------------------------------- */

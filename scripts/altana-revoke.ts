@@ -70,11 +70,11 @@ run(async () => {
   console.log(`Agent wallet       ${deps.wallet}`);
   console.log(`Session keyId      ${saved.keyId}`);
   console.log(txLine("Revoke tx", revokeTxHash));
-  console.log(`ERC-8021           ${tag.verdict} · ${tag.codes.join(",")} · credited ${tag.sender ?? tag.from}`);
+  console.log(`ERC-8021           ${tag.codes.length ? `${tag.verdict} · ${tag.codes.join(",")}` : "none (Altana admin actions carry no tag)"}`);
   console.log(`Key on account     ${stillHasKey ? "STILL PRESENT (revoke not effective!)" : "gone (accountHasKey = false)"}`);
   console.log(`Post-revoke pay    ${proofText}`);
   console.log("======================================================================");
-  if (stillHasKey || tag.verdict !== "match") process.exitCode = 1;
+  if (stillHasKey) process.exitCode = 1;
 
   if (hasFlag("sync")) {
     await syncRevokeToLive(revokeTxHash);

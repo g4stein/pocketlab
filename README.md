@@ -10,7 +10,7 @@ Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x40
 
 ## Architecture and mainnet rails
 
-- **ERC-8021 attribution.** Every PocketLab-initiated transaction carries `celo_66e4368ef8c6`. Transactions sent through Altana carry the merged tag `altana,celo_66e4368ef8c6`. `POST /api/verify-tag` decodes the tag of any Celo transaction hash.
+- **ERC-8021 attribution.** Session-key executes through Altana (payouts, Textile swaps) carry the merged tag `altana,celo_66e4368ef8c6`; EOA sends carry `celo_66e4368ef8c6`. Altana admin actions (grant, revoke, the automatic ERC-8004 registration) carry no tag: the SDK tags session executes only. `POST /api/verify-tag` decodes the tag of any Celo transaction hash.
 - **Altana smart agentic wallet (EIP-7702).** One address serves as agent wallet, ERC-8004 owner and x402 PayTo. The server acts only through a session key that the chain limits:
   - **Spend caps:** per-period caps on USD₮ and on each local token (cNGN, wBRL, wARS, wMXN, wCOP, IDRX).
   - **Contract allowlist:** `transfer` on the payout tokens, `approve` on USD₮, Permit2 `approve`, and the Textile LimitOrderReactor and VaultOrderExecutor.
@@ -88,7 +88,7 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 108 tests in 29 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm test        # 110 tests in 29 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 
@@ -108,8 +108,8 @@ Every entry below is filled only after the funded wallet produces a real, verifi
 
 | Proof | Value |
 |---|---|
-| Altana session grant tx | Pending funding |
-| ERC-8004 agentId | Pending funding |
+| Altana session grant tx | Pending (re-grant). The first grant [`0xef48…5f3e`](https://celoscan.io/tx/0xef481c2ae78d0436fd9ee9d843326f5e9a06078a5141af2c500913a497f25f3e) succeeded, but its session key was not saved, so it is unused and expires 2026-12-15 |
+| ERC-8004 agentId | [`10203`](https://www.8004scan.io/agents/celo/10203), owned by `0xC5635c2803c775eC65D61c6d86B2efF8B2b898bA`; registration tx [`0xf508…eefe`](https://celoscan.io/tx/0xf508cea64db0d2fdd2a6fabec52b1cc2d7e0b80b170e64963b83ef82b58beefe) |
 | Self Sybil demo run (200 / 403 / 429) | Pending funding |
 | x402 settlement tx | Pending funding |
 | Textile FX payout tx | Pending funding |

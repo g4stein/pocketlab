@@ -56,7 +56,7 @@ import {
   type SessionPolicy,
 } from "@/lib/altana-policy";
 import { spentInPeriod } from "@/lib/server/spend";
-import { defaultTxValidationDeps, transferredAmount, validateMainnetTx, type TxValidationDeps } from "@/lib/server/tx-validate";
+import { defaultTxValidationDeps, transferredAmount } from "@/lib/server/tx-validate";
 import {
   getStore,
   newId,
@@ -588,9 +588,7 @@ export async function runOverCapProbe(deps: AltanaRuntimeDeps, opts: { live?: bo
 /* Grant / revoke records (RPC-verified)                                       */
 /* -------------------------------------------------------------------------- */
 
-type VerifyDeps = Pick<AltanaRuntimeDeps, "store" | "verifyTag" | "hasKey" | "wallet" | "nowMs">;
-
-const txDeps = (d: VerifyDeps): TxValidationDeps => ({ verifyTag: d.verifyTag, getLogs: async () => [] });
+type VerifyDeps = Pick<AltanaRuntimeDeps, "store" | "verifyTag" | "hasKey" | "wallet" | "nowMs"> & Partial<Pick<AltanaRuntimeDeps, "waitForReceipt">>;
 
 export class TxCheckError extends Error {
   constructor(
@@ -603,16 +601,41 @@ export class TxCheckError extends Error {
   }
 }
 
+type OwnerTxCheck = { codes: string[]; attributionVerified: boolean };
+
+/**
+ * Checks an owner (admin-key) Altana tx: grant or revoke.
+ *
+ * The Altana SDK tags only `execute` calls, so grants and revokes carry no
+ * ERC-8021 tag, and the relay's executor is the outer `from`. The tx is ours
+ * when it succeeded on Celo and either verifyTx credits the agent wallet or the
+ * receipt holds an event emitted by the agent wallet's own account code. The
+ * caller then checks the key state on-chain (`hasKey`), which only this
+ * wallet's admin key can change.
+ */
+async function validateOwnerTx(hash: Hex, deps: VerifyDeps): Promise<OwnerTxCheck> {
+  const tag = await deps.verifyTag(hash);
+  if (!tag.ok) throw new TxCheckError(tag.message, tag.status, tag.code);
+  if (tag.receiptStatus !== "success") throw new TxCheckError(`Tx ${hash} is ${tag.receiptStatus}, not a successful mainnet tx.`, 409, "TX_INVALID");
+  const wallet = deps.wallet.toLowerCase();
+  let ours = (tag.sender ?? "").toLowerCase() === wallet;
+  if (!ours && deps.waitForReceipt) {
+    const rcpt = await deps.waitForReceipt(hash);
+    ours = rcpt.status === "success" && rcpt.logs.some((l) => l.address.toLowerCase() === wallet);
+  }
+  if (!ours) throw new TxCheckError(`Tx ${hash} is credited to ${tag.sender ?? tag.from}, not the agent wallet ${deps.wallet}.`, 422, "TX_INVALID");
+  return { codes: tag.codes, attributionVerified: tag.verdict === "match" && tag.credited };
+}
+
 /**
  * Persists a granted session after checking on Celo that the grant tx
- * succeeded, credits the agent wallet, carries `altana,<tag>`, and that the
- * account now holds the key.
+ * succeeded and belongs to the agent wallet (validateOwnerTx), and that the
+ * account now holds the key. The tag is recorded as found (grants are untagged).
  */
 export async function recordVerifiedGrant(state: AltanaSessionState, deps: VerifyDeps): Promise<AltanaSessionState> {
   if (state.walletAddress.toLowerCase() !== deps.wallet.toLowerCase()) throw new TxCheckError("Session wallet is not AGENT_WALLET_ADDRESS", 422, "TX_INVALID");
   if (!state.grantTxHash) throw new TxCheckError("A session needs its grantTxHash", 422, "TX_INVALID");
-  const v = await validateMainnetTx(state.grantTxHash as Hex, { wallet: deps.wallet, requireTag: true, altana: true }, txDeps(deps));
-  if (!v.ok) throw new TxCheckError(v.message, v.status, v.code);
+  const v = await validateOwnerTx(state.grantTxHash as Hex, deps);
   if (state.keyHash !== keyHashForSessionOrKey(state.sessionPublicKey as Hex)) throw new TxCheckError("keyHash does not match the session public key", 422, "TX_INVALID");
   if (state.keyId !== keyIdForSessionOrKey(state.sessionPublicKey as Hex)) throw new TxCheckError("keyId does not match the session public key", 422, "TX_INVALID");
   if (state.status === "active" && !(await deps.hasKey(deps.wallet, state.keyHash as Hex))) {
@@ -620,8 +643,7 @@ export async function recordVerifiedGrant(state: AltanaSessionState, deps: Verif
   }
   if (state.status === "revoked") {
     if (!state.revokeTxHash) throw new TxCheckError("A revoked session needs its revokeTxHash", 422, "TX_INVALID");
-    const r = await validateMainnetTx(state.revokeTxHash as Hex, { wallet: deps.wallet, requireTag: true, altana: true }, txDeps(deps));
-    if (!r.ok) throw new TxCheckError(r.message, r.status, r.code);
+    await validateOwnerTx(state.revokeTxHash as Hex, deps);
     if (await deps.hasKey(deps.wallet, state.keyHash as Hex)) throw new TxCheckError("The account still holds this key; the revoke did not take", 409, "TX_INVALID");
   }
   return deps.store.update((db) => {
@@ -636,9 +658,9 @@ export async function recordVerifiedGrant(state: AltanaSessionState, deps: Verif
         chainId: 42220,
         txHash: state.grantTxHash,
         from: deps.wallet,
-        attributionCodes: v.tag.codes,
-        attributionVerified: v.tag.verdict === "match" && v.tag.credited,
-        meta: { keyId: state.keyId },
+        attributionCodes: v.codes,
+        attributionVerified: v.attributionVerified,
+        meta: { keyId: state.keyId, ...(v.codes.length ? {} : { detail: "Altana admin action · no ERC-8021 tag (the SDK tags session executes only)" }) },
       });
     }
     return existing ?? state;
@@ -646,16 +668,15 @@ export async function recordVerifiedGrant(state: AltanaSessionState, deps: Verif
 }
 
 /**
- * Records a revoke after checking the tx on Celo (success, credited to the
- * agent wallet, tagged) and that the account no longer holds the key.
+ * Records a revoke after checking the tx on Celo (success, belongs to the
+ * agent wallet) and that the account no longer holds the key.
  */
 export async function recordVerifiedRevoke(revokeTxHash: Hex, deps: VerifyDeps): Promise<AltanaSessionState> {
   const db = await deps.store.read();
   const state = latestSessionState(db, deps.wallet);
   if (!state) throw new TxCheckError("No stored Altana session to mark revoked", 404, "TX_INVALID");
   if (state.revokeTxHash && state.revokeTxHash.toLowerCase() === revokeTxHash.toLowerCase()) return state;
-  const v = await validateMainnetTx(revokeTxHash, { wallet: deps.wallet, requireTag: true, altana: true }, txDeps(deps));
-  if (!v.ok) throw new TxCheckError(v.message, v.status, v.code);
+  const v = await validateOwnerTx(revokeTxHash, deps);
   if (await deps.hasKey(deps.wallet, state.keyHash as Hex)) {
     throw new TxCheckError("The account still holds the session key after this tx; it is not the revoke", 409, "TX_INVALID");
   }
@@ -672,9 +693,9 @@ export async function recordVerifiedRevoke(revokeTxHash: Hex, deps: VerifyDeps):
         chainId: 42220,
         txHash: revokeTxHash,
         from: deps.wallet,
-        attributionCodes: v.tag.codes,
-        attributionVerified: v.tag.verdict === "match" && v.tag.credited,
-        meta: { keyId: s.keyId },
+        attributionCodes: v.codes,
+        attributionVerified: v.attributionVerified,
+        meta: { keyId: s.keyId, ...(v.codes.length ? {} : { detail: "Altana admin action · no ERC-8021 tag (the SDK tags session executes only)" }) },
       });
     }
     return { ...s };
