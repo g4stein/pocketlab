@@ -2,14 +2,16 @@
 
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 
+import { MyOrders, WalletCard } from "@/components/order/BuyerPanel";
 import { useSystemStatus } from "@/components/status/StatusProvider";
-import { ApiNotice, CardHead, KeyValue, PageHead, Segmented, SourceBadge, Status } from "@/components/ui";
+import { ApiNotice, CardHead, KeyValue, PageHead, Segmented, SourceBadge, Status, TxRef } from "@/components/ui";
 import type { ApiError, NetworkProfile, X402Terms } from "@/lib/bench-model";
 import { TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useCases } from "@/lib/client/use-cases";
+import { paidError, payX402, useInjectedWallet } from "@/lib/client/wallet";
 import { formatToken, formatUnits, isAddress, truncateMiddle, usdToAtomic } from "@/lib/format";
 
 const VIEWPORTS = [
@@ -92,6 +94,11 @@ function Field({ label, hint, error, children }: { label: string; hint?: string;
 export function OrderConsole() {
   const { status, loading } = useSystemStatus();
   const { cases, refresh } = useCases();
+  const wallet = useInjectedWallet();
+  const [asset, setAssetState] = useState("USDT");
+  const setAsset = useCallback((a: string) => setAssetState(a), []);
+  const [paidTx, setPaidTx] = useState<string | null>(null);
+  const buyer = wallet.state.status === "connected" && wallet.onCelo ? wallet.state.address : null;
 
   const [requester, setRequester] = useState("");
   const [requesterName, setRequesterName] = useState("");
@@ -147,8 +154,24 @@ export function OrderConsole() {
     setCreated(null);
     setNotice(null);
     setTerms(null);
+    setPaidTx(null);
     if (!valid) return;
     setBusy(true);
+    if (!devMode && buyer && x402Ready) {
+      // Pay the x402 order from the connected wallet (it signs; the facilitator settles).
+      try {
+        const r = await payX402<{ ok: boolean; case?: { id: string; task: string } } & Partial<ApiError>>({ url: "/api/x402/orders", body: orderBody(), address: buyer, assetSymbol: asset, maxAtomic: rewardAtomic });
+        if (r.ok && r.body?.case) {
+          setCreated(r.body.case);
+          setPaidTx(r.txHash);
+          refresh();
+        } else setNotice(paidError(r.status, r.body) as ApiError);
+      } catch (err) {
+        setNotice({ ok: false, code: "PAYMENT_FAILED", message: err instanceof Error ? err.message : String(err) });
+      }
+      setBusy(false);
+      return;
+    }
     if (!devMode) {
       await requestTerms(orderBody(), setNotice);
       setBusy(false);
@@ -271,7 +294,7 @@ export function OrderConsole() {
               One fixed price per run, set by the deployment (X402_ORDER_PRICE_ATOMIC). The full settled amount is the tester&apos;s reward, paid when you accept the run.
             </p>
             <button type="submit" className="btn w-full" disabled={busy}>
-              {busy ? "Commissioning…" : devMode ? "Store unfunded dev case" : "Commission test via x402"}
+              {busy ? (buyer && !devMode ? "Confirm in your wallet…" : "Commissioning…") : devMode ? "Store unfunded dev case" : buyer ? `Pay ${formatUnits(rewardAtomic, 6)} and commission the test` : "Show x402 terms (connect a wallet to pay)"}
               <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
             </button>
             <p className="text-[13px] text-ink-2">
@@ -280,7 +303,9 @@ export function OrderConsole() {
                 : devMode
                   ? "Dev mode stores the case unfunded and takes no payment. Paid orders: POST /api/x402/orders."
                   : x402Ready
-                    ? "Returns the x402 terms (402). Your agent pays them; the case is stored with the settled Celo tx hash."
+                    ? buyer
+                      ? "Your wallet signs one payment authorization; the case is stored with the settled Celo tx hash."
+                      : "Without a wallet this shows the x402 terms (402). An agent pays them with @x402/fetch or the command below."
                     : "The x402 seller is not configured on this deployment (X402_API_KEY, PAYTO_ADDRESS)."}
             </p>
             {devMode && (
@@ -294,9 +319,14 @@ export function OrderConsole() {
               <div role="status" className="src-card swap max-w-none!">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="src-path">Case stored · {created.id}</span>
-                  <SourceBadge source="store" fundedOnchain={false} />
+                  <SourceBadge source="store" fundedOnchain={Boolean(paidTx)} />
                 </div>
                 <p className="mt-2 text-[14px] text-ink-2">{created.task}</p>
+                {paidTx && (
+                  <p className="mt-1 text-[13px] text-ink-2">
+                    Paid <TxRef hash={paidTx} compact />
+                  </p>
+                )}
                 <Link href="/#bench" className="mt-2 inline-flex items-center gap-1 text-[14px] text-accent-ink underline underline-offset-3">
                   Open on the diff bench
                 </Link>
@@ -306,6 +336,9 @@ export function OrderConsole() {
           </div>
         </form>
 
+        <div className="grid h-fit min-w-0 gap-6">
+        {!devMode && <WalletCard wallet={wallet} asset={asset} onAsset={setAsset} priceAtomic={rewardAtomic} />}
+        {buyer && status && <MyOrders cases={cases} address={buyer} unlockPriceAtomic={status.x402.unlockPriceAtomic} orderPriceAtomic={rewardAtomic} asset={asset} onChanged={refresh} />}
         <aside className="card h-fit min-w-0">
           <CardHead no="R" title="Post-fix retest" />
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 p-5 sm:p-6">
@@ -343,6 +376,7 @@ export function OrderConsole() {
             </ul>
           </div>
         </aside>
+        </div>
       </div>
     </div>
   );
