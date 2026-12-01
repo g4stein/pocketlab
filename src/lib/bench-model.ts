@@ -75,6 +75,8 @@ export interface BenchCase {
   title: string;
   requesterName: string | null;
   requesterAgentAddress: string | null;
+  /** Id of the post-fix retest case, once one was ordered (the "after" run belongs to it). */
+  retestCaseId?: string | null;
   releaseUrl: string;
   task: string;
   device: BenchDevice;

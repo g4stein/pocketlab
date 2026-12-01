@@ -168,6 +168,7 @@ export function listBenchCases(db: Database, opts: BenchViewOptions = {}): Bench
         title: c.task.length > 64 ? `${c.task.slice(0, 63)}…` : c.task,
         requesterName: c.requesterName ?? null,
         requesterAgentAddress: c.requesterAgentAddress,
+        retestCaseId: retest?.id ?? null,
         releaseUrl: c.releaseUrl,
         task: c.task,
         device: deviceFor(c),

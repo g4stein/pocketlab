@@ -17,21 +17,12 @@ import "server-only";
 import { isAddress, verifyMessage, type Address, type Hex } from "viem";
 
 import { getCeloPublicClient } from "@/lib/attribution";
+import { BUYER_HEADERS, buyerAuthMessage, type BuyerAction } from "@/lib/buyer-auth-message";
 
-export const BUYER_HEADERS = {
-  address: "x-pocketlab-buyer",
-  timestamp: "x-pocketlab-timestamp",
-  signature: "x-pocketlab-signature",
-} as const;
+export { BUYER_HEADERS, buyerAuthMessage, type BuyerAction };
 
 /** How far the signed timestamp may be from the server clock. */
 export const BUYER_AUTH_WINDOW_MS = 5 * 60_000;
-
-export type BuyerAction = "unlock" | "accept";
-
-export function buyerAuthMessage(args: { action: BuyerAction; orderId: string; timestampMs: number; submissionId?: string }): string {
-  return [`PocketLab ${args.action}`, `order: ${args.orderId}`, ...(args.submissionId ? [`submission: ${args.submissionId}`] : []), `timestamp: ${args.timestampMs}`].join("\n");
-}
 
 export interface BuyerAuthDeps {
   nowMs(): number;
