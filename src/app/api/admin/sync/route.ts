@@ -61,6 +61,10 @@ export async function POST(req: Request) {
         store,
         verifyTag: tx.verifyTag,
         hasKey: (w, keyHash) => accountHasKey(client as unknown as PublicClient, w, keyHash),
+        waitForReceipt: async (hash) => {
+          const r = await client.waitForTransactionReceipt({ hash, timeout: 30_000 });
+          return { status: r.status, logs: r.logs };
+        },
         wallet: wallet as Address,
         nowMs: () => Date.now(),
       });

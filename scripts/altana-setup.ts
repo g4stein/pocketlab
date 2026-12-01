@@ -5,8 +5,9 @@
  * DRY RUN by default: sizes the caps from live Textile previews, prints the
  * full policy and the relay's quote for the grant. Nothing is signed or sent.
  *
+ *   npm run altana:setup -- --new-session-key # print a NEW session key; put it in .env.local first
  *   npm run altana:setup                      # dry run
- *   npm run altana:setup -- --send            # grant on mainnet (one tagged tx)
+ *   npm run altana:setup -- --send            # grant on mainnet
  *   npm run altana:setup -- --send --sync     # …and push the verified session to POCKETLAB_URL
  *
  * Policy (all enforced on-chain by the Altana account):
@@ -16,10 +17,13 @@
  *           Textile LimitOrderReactor + VaultOrderExecutor
  *   expiry  now + ALTANA_SESSION_TTL_HOURS
  *
- * The grant tx is re-read with verifyTx: it must carry altana,celo_66e4368ef8c6
- * and credit the agent wallet. If ALTANA_SESSION_PRIVATE_KEY is empty a new key
- * is generated and printed ONCE after a successful grant: put it in your secret
- * store / Vercel env. It is never written to the data store.
+ * `--send` refuses to run unless ALTANA_SESSION_PRIVATE_KEY is already in
+ * .env.local, so the key a grant authorizes can never exist only in memory.
+ * Create one with --new-session-key. The key is never written to the data store.
+ *
+ * Altana grants carry no ERC-8021 tag (the SDK tags session executes only). The
+ * grant is recorded after checking on Celo that it succeeded, belongs to the
+ * agent wallet, and that the account holds the key.
  */
 import { envOrNull, hasFlag, requireEnv, run } from "./_env";
 import { localDeps, syncToLive, txLine } from "./_owner";
@@ -43,6 +47,15 @@ import { labelFor } from "@/lib/server/status";
 import { atomicToDecimal, previewQuote } from "@/lib/textile-fx";
 
 run(async () => {
+  if (hasFlag("new-session-key")) {
+    const key = generatePrivateKey();
+    console.log("New Altana session key. Nothing was sent.");
+    console.log(`Session address ${signerFromPrivateKey(key).address}`);
+    console.log("\nPut this line in .env.local now (replace the empty one), save, then run the dry run again:\n");
+    console.log(`ALTANA_SESSION_PRIVATE_KEY=${key}`);
+    console.log("\nNever paste it anywhere else. Add it to Vercel (Production) after the grant succeeds.");
+    return;
+  }
   const send = hasFlag("send");
   const admin = getAltanaAdminClient(requireEnv("AGENT_PRIVATE_KEY"));
   const wallet = admin.wallet.address;
@@ -52,6 +65,11 @@ run(async () => {
   }
 
   const envSessionKey = envOrNull("ALTANA_SESSION_PRIVATE_KEY");
+  if (send && !envSessionKey) {
+    throw new Error("--send needs ALTANA_SESSION_PRIVATE_KEY in .env.local first, so the granted key is saved before anything is sent. Run with --new-session-key, save the line it prints, then retry.");
+  }
+  if (envSessionKey && !/^0x[0-9a-fA-F]{64}$/.test(envSessionKey)) throw new Error("ALTANA_SESSION_PRIVATE_KEY must be 0x followed by 64 hex characters");
+  // Dry run without a saved key: a throwaway key, only to price the grant.
   const sessionKey = (envSessionKey ?? generatePrivateKey()) as Hex;
   const sessionSigner = signerFromPrivateKey(sessionKey);
 
@@ -121,21 +139,12 @@ run(async () => {
   for (const a of res.agentIdentities ?? []) console.log(`ERC-8004   ${a.status}${a.status === "registered" ? ` agentId ${a.agentId}` : ` (${a.reason})`}`);
 
   const tag = await verifyAttributionTx(res.transactionHash);
-  if (!tag.ok) throw new Error(`Could not re-read the grant: ${tag.message}`);
-  console.log(`ERC-8021   ${tag.verdict} · codes ${tag.codes.join(",") || "none"} · sender ${tag.sender ?? tag.from} · method ${tag.method}`);
-  if (tag.verdict !== "match" || !tag.combinedAltana) {
-    console.error("The grant is NOT tagged altana,celo_66e4368ef8c6. Stop and check SDK_NOTES §7 before sending anything else.");
-    process.exitCode = 1;
-  }
+  if (!tag.ok) console.warn(`Could not re-read the grant yet (${tag.message}); it is still verified below.`);
+  else console.log(`ERC-8021   ${tag.verdict}${tag.codes.length ? ` · codes ${tag.codes.join(",")}` : " · Altana grants carry no tag (only session executes are tagged)"}`);
 
   const state = sessionStateFromGrant({ session: res, keyId: res.keyId, keyHash: res.keyHash, policy, grantTxHash: res.transactionHash });
   const saved = await recordVerifiedGrant(state, localDeps());
-  console.log(`Stored     session ${saved.id} (RPC-verified) in the local store`);
-
-  if (!envSessionKey) {
-    console.log("\n=== NEW SESSION KEY (shown once; store it now, never commit it) ===");
-    console.log(`ALTANA_SESSION_PRIVATE_KEY=${sessionKey}`);
-    console.log("===================================================================");
-  }
+  console.log(`Stored     session ${saved.id} (RPC-verified: tx succeeded, agent wallet, key held on-chain)`);
+  console.log("\nNext: add ALTANA_SESSION_PRIVATE_KEY (the value already in .env.local) to Vercel Production and redeploy.");
   if (hasFlag("sync")) await syncToLive({ altanaSession: saved });
 });
