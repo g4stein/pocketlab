@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
-import { AltanaError } from "@altananetwork/sdk";
-import { encodeFunctionData, erc20Abi, type Hex } from "viem";
+import { AltanaError, keyHashForSessionOrKey, signerFromPrivateKey } from "@altananetwork/sdk";
+import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, erc20Abi, parseAbi, type Hex } from "viem";
+import { generatePrivateKey } from "viem/accounts";
 
 import {
   executeScopedTokenPayout,
@@ -14,6 +15,7 @@ import {
   AltanaRefusalError,
   runOverCapProbe,
   sessionStateFromGrant,
+  sessionStateFromGrantLogs,
   type AltanaRuntimeDeps,
   type SessionExecutor,
 } from "@/lib/altana";
@@ -317,5 +319,49 @@ describe("sessionStateFromGrant", () => {
     assert.equal(state.permissions.spend.length, p.permissions.spend.length + 1);
     assert.deepEqual(state.permissions.spend.at(-1), { token: TOKENS.USDC.address, limit: "1000000", period: "day" });
     assert.equal(state.permissions.calls.length, p.permissions.calls.length);
+  });
+});
+
+describe("sessionStateFromGrantLogs", () => {
+  const abi = parseAbi([
+    "event Authorized(bytes32 indexed keyHash, (uint40 expiry, uint8 keyType, bool isSuperAdmin, bytes publicKey) key)",
+    "event CanExecuteSet(bytes32 keyHash, address target, bytes4 fnSel, bool can)",
+    "event SpendLimitSet(bytes32 keyHash, address token, uint8 period, uint256 limit)",
+  ]);
+  const log = (eventName: "Authorized" | "CanExecuteSet" | "SpendLimitSet", args: Record<string, unknown>, address: string = WALLET) => {
+    const ev = abi.find((x) => x.name === eventName)!;
+    const indexed = ev.inputs.filter((i) => "indexed" in i && i.indexed);
+    const plain = ev.inputs.filter((i) => !("indexed" in i && i.indexed));
+    return {
+      address: address as `0x${string}`,
+      topics: encodeEventTopics({ abi, eventName, args: Object.fromEntries(indexed.map((i) => [i.name!, args[i.name!]])) as never }) as [`0x${string}`, ...`0x${string}`[]],
+      data: encodeAbiParameters(plain, plain.map((i) => args[i.name!]) as never),
+    };
+  };
+
+  it("rebuilds expiry, allowlist and caps from the grant's own account events, for this key only", () => {
+    const signer = signerFromPrivateKey(generatePrivateKey());
+    const kh = keyHashForSessionOrKey(signer.publicKey);
+    const other = hash(0xbad);
+    const logs = [
+      log("Authorized", { keyHash: kh, key: { expiry: NOW_SEC + 3600, keyType: 2, isSuperAdmin: false, publicKey: "0x00" } }),
+      log("CanExecuteSet", { keyHash: kh, target: TOKENS.USDT.address, fnSel: "0xa9059cbb", can: true }),
+      log("CanExecuteSet", { keyHash: kh, target: CONTRACTS.textileLimitOrderReactor, fnSel: "0x32323232", can: true }),
+      log("CanExecuteSet", { keyHash: other, target: OTHER, fnSel: "0xa9059cbb", can: true }),
+      log("SpendLimitSet", { keyHash: kh, token: TOKENS.USDT.address, period: 2, limit: CAP }),
+      log("SpendLimitSet", { keyHash: kh, token: TOKENS.USDT.address, period: 2, limit: CAP }, OTHER),
+    ];
+    const s = sessionStateFromGrantLogs({ wallet: WALLET, sessionPublicKey: signer.publicKey, grantTxHash: hash(0x60), logs });
+    assert.equal(s.expiry, NOW_SEC + 3600);
+    assert.deepEqual(s.permissions.calls, [{ to: TOKENS.USDT.address, signature: "transfer(address,uint256)" }, { to: CONTRACTS.textileLimitOrderReactor }]);
+    assert.deepEqual(s.permissions.spend, [{ token: TOKENS.USDT.address, limit: CAP.toString(), period: "day" }]);
+    assert.equal(s.keyHash.toLowerCase(), kh.toLowerCase());
+    assert.equal(s.grantTxHash, hash(0x60));
+  });
+
+  it("refuses a tx that did not authorize this key", () => {
+    const signer = signerFromPrivateKey(generatePrivateKey());
+    const logs = [log("Authorized", { keyHash: hash(0xbad), key: { expiry: NOW_SEC + 3600, keyType: 2, isSuperAdmin: false, publicKey: "0x00" } })];
+    assert.throws(() => sessionStateFromGrantLogs({ wallet: WALLET, sessionPublicKey: signer.publicKey, grantTxHash: hash(0x60), logs }), /did not authorize/);
   });
 });

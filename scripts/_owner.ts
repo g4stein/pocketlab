@@ -11,11 +11,27 @@ import { envOrNull } from "./_env";
 
 import { defaultAltanaDeps, type AltanaRuntimeDeps } from "@/lib/altana";
 import { celoscanTxUrl } from "@/lib/celo-config";
-import type { AltanaProof, AltanaSessionState, ReceiptEvent } from "@/lib/store";
+import { getStore, type AltanaProof, type AltanaSessionState, type ReceiptEvent } from "@/lib/store";
 import type { Hex } from "viem";
 
 export function localDeps(overrides: Partial<AltanaRuntimeDeps> = {}): AltanaRuntimeDeps {
   return defaultAltanaDeps(process.env, { source: "local-script", ...overrides });
+}
+
+/**
+ * Owner scripts that record mainnet state must not write to the in-memory store:
+ * it vanishes when the script exits. A leftover POCKETLAB_STORE_DRIVER=memory in
+ * the shell (from running the tests) is the usual cause.
+ */
+export function requireDurableStore() {
+  const where = getStore().description;
+  if (where === "memory") {
+    throw new Error(
+      "The store is in-memory (POCKETLAB_STORE_DRIVER=memory is set in this shell), so nothing would be saved. " +
+        "PowerShell: Remove-Item Env:POCKETLAB_STORE_DRIVER   (or open a new window), then retry.",
+    );
+  }
+  return where;
 }
 
 export function liveBase(): string {

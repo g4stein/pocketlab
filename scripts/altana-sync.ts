@@ -10,13 +10,14 @@
  * Also pushes any relay-simulation proofs (over-cap / post-revoke) for that key.
  */
 import { requireEnv, run } from "./_env";
-import { liveBase, syncToLive } from "./_owner";
+import { liveBase, requireDurableStore, syncToLive } from "./_owner";
 
 import { latestSessionState } from "@/lib/altana";
 import { getStore } from "@/lib/store";
 
 run(async () => {
   const wallet = requireEnv("AGENT_WALLET_ADDRESS");
+  requireDurableStore();
   const db = await getStore().read();
   const session = latestSessionState(db, wallet);
   if (!session) throw new Error(`No Altana session for ${wallet} in the local store (${getStore().description}). Nothing to sync.`);
