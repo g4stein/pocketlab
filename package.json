@@ -16,6 +16,7 @@
     "x402:buy": "tsx --conditions=react-server scripts/x402-buy-order.ts",
     "tester:submit": "tsx --conditions=react-server scripts/tester-submit.ts",
     "altana:setup": "tsx --conditions=react-server scripts/altana-setup.ts",
+    "altana:sync": "tsx --conditions=react-server scripts/altana-sync.ts",
     "altana:revoke": "tsx --conditions=react-server scripts/altana-revoke.ts",
     "altana:overcap": "tsx --conditions=react-server scripts/altana-overcap.ts",
     "textile:payout": "tsx --conditions=react-server scripts/textile-payout.ts",

@@ -79,6 +79,7 @@ npm run dev
 | `npm run x402:buy` | x402 buyer order, retest or unlock; dry run, `--pay` pays from `BUYER_PRIVATE_KEY`. `--accept <orderId> --submission <id>` signs the accept that triggers the tester payout |
 | `npm run tester:submit` | Self-signed clip submission |
 | `npm run altana:setup` | Sizes caps from live Textile previews and quotes the grant; `--send` grants the session key, `--sync` pushes it to the deployment |
+| `npm run altana:sync` | Pushes the session saved in the local store (and its proofs) to the deployment without granting again; sends no transaction |
 | `npm run altana:overcap` | Over-cap (or post-revoke) relay simulation with the session key; `--sync` pushes the proof |
 | `npm run altana:revoke` | Quotes the revoke; `--send` revokes in one tx, verifies it and captures the post-revoke refusal |
 | `npm run textile:payout` | Textile FX preview; `--send` settles swap and payout through the session key |
