@@ -71,9 +71,10 @@ npm run dev
 | `npm run dev` / `build` / `start` | Next.js dev server, production build, production server |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `next typegen && tsc --noEmit` |
-| `npm test` | Node test runner on `tests/**/*.test.ts` (in-memory store) |
+| `npm test` | Node test runner on `tests/**/*.test.ts` (sets the in-memory store itself; works in PowerShell) |
 | `npm run check:8004` | Read-only ERC-8004 identity check |
 | `npm run check:x402` | Read-only check of the facilitator's supported assets against on-chain metadata |
+| `npm run store:diagnose` | Read-only: compares the state blob's API ETag with its download ETags and summarises the document |
 | `npm run reputation` | ERC-8004 feedback; dry run, `--send` sends one tagged tx |
 | `npm run self:demo` | Signed Self gate requests against `POCKETLAB_URL` (200 / 403 / 429 lanes) |
 | `npm run x402:buy` | x402 buyer order, retest or unlock; dry run, `--pay` pays from `BUYER_PRIVATE_KEY`. `--accept <orderId> --submission <id>` signs the accept that triggers the tester payout |
@@ -90,7 +91,7 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 112 tests in 30 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm test        # 118 tests in 31 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 

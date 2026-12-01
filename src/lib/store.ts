@@ -587,40 +587,122 @@ export class BlobAdapter implements VersionedStoreAdapter {
   }
 }
 
-/** Real Blob I/O against a PRIVATE store. `token` is POCKETLAB_STATE_BLOB_TOKEN, never the public clip token. */
-export function vercelBlobStateIO(token: string): BlobStateIO {
+/** The @vercel/blob calls the state store uses. Injected in tests. */
+export interface BlobOps {
+  /** Blob API metadata (authoritative ETag, the one `x-if-match` is checked against). Throws BlobNotFoundError-like when missing. */
+  head(pathname: string): Promise<{ url: string; etag: string; uploadedAt: Date }>;
+  /** Content download. `url` is the blob URL plus a unique cache-busting parameter. */
+  download(url: string): Promise<{ status: number; text: string | null; etag: string; lastModified: string | null }>;
+  put(pathname: string, body: string, ifMatch: string | null): Promise<{ etag: string }>;
+  isNotFound(err: unknown): boolean;
+  isPreconditionFailed(err: unknown): boolean;
+}
+
+/** Reads of the state document retry this many times when the blob changes while it is read. */
+export const BLOB_READ_ATTEMPTS = 4;
+
+/** Strips the weak prefix and quotes so ETags from the API and from HTTP headers compare equal. */
+export const normalizeEtag = (e: string | null | undefined) => (e ?? "").trim().replace(/^W\//i, "").replace(/^"(.*)"$/, "$1");
+
+/** Diagnostic context carried by a refused save (no secrets: pathnames and ETags only). */
+export class BlobStateConflictError extends StoreConflictError {
+  constructor(readonly detail: { pathname: string; ifMatch: string | null; currentEtag: string | null }) {
+    super(`The stored document changed since it was read (sent if-match ${detail.ifMatch ?? "none"}, current ${detail.currentEtag ?? "unknown"})`);
+    this.name = "StoreConflictError";
+  }
+}
+
+/**
+ * Blob I/O on top of `BlobOps`.
+ *
+ * Version = the ETag from the Blob API (`head`), never the HTTP `etag` header of
+ * the download: the conditional put is checked by the API against its own ETag,
+ * and the download header can lag behind it after an overwrite.
+ *
+ * A read is accepted when the API ETag is the same before and after the content
+ * download, so nothing was written in between. The download's own headers are
+ * NOT used to accept or reject a read (they can lag behind the API, which is the
+ * bug this fixes); a mismatch is only logged as a diagnostic.
+ */
+export function blobStateIO(ops: BlobOps, sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): BlobStateIO {
+  const headOrNull = async (pathname: string) => {
+    try {
+      return await ops.head(pathname);
+    } catch (err) {
+      if (ops.isNotFound(err)) return null;
+      throw err;
+    }
+  };
+
   return {
     async get(pathname) {
-      const { get, BlobNotFoundError } = await import("@vercel/blob");
-      try {
-        const r = await get(pathname, { access: "private", useCache: false, token });
-        if (!r || r.statusCode !== 200) return null;
-        return { text: await new Response(r.stream).text(), etag: r.blob.etag };
-      } catch (err) {
-        if (err instanceof BlobNotFoundError) return null;
-        throw err;
+      for (let attempt = 1; attempt <= BLOB_READ_ATTEMPTS; attempt++) {
+        const before = await headOrNull(pathname);
+        if (!before) return null;
+        const sep = before.url.includes("?") ? "&" : "?";
+        const res = await ops.download(`${before.url}${sep}pl_read=${randomUUID()}`);
+        const after = await headOrNull(pathname);
+        const unchanged = after !== null && normalizeEtag(after.etag) === normalizeEtag(before.etag);
+        if (res.status === 200 && res.text !== null && unchanged) {
+          if (res.etag && normalizeEtag(res.etag) !== normalizeEtag(before.etag)) {
+            console.warn("[store] download ETag header differs from the Blob API ETag (using the API ETag)", { pathname, api: before.etag, header: res.etag });
+          }
+          return { text: res.text, etag: before.etag };
+        }
+        if (res.status === 404 && after === null) return null;
+        if (attempt < BLOB_READ_ATTEMPTS) await sleep(150 * attempt);
       }
+      throw new Error(`State blob ${pathname} kept changing during ${BLOB_READ_ATTEMPTS} reads; nothing was written.`);
     },
+
     async put(pathname, body, ifMatch) {
-      const { put, BlobPreconditionFailedError } = await import("@vercel/blob");
       try {
-        const res = await put(pathname, body, {
-          access: "private",
-          token,
-          contentType: "application/json",
-          addRandomSuffix: false,
-          cacheControlMaxAge: 60,
-          ...(ifMatch ? { ifMatch } : { allowOverwrite: false }),
-        });
-        return { etag: res.etag };
+        return await ops.put(pathname, body, ifMatch);
       } catch (err) {
-        if (err instanceof BlobPreconditionFailedError) throw new StoreConflictError();
-        // Create-only put lost the race to another instance.
-        if (!ifMatch && err instanceof Error && /already exists/i.test(err.message)) throw new StoreConflictError();
-        throw err;
+        const lostRace = ops.isPreconditionFailed(err) || (!ifMatch && err instanceof Error && /already exists/i.test(err.message));
+        if (!lostRace) throw err;
+        const current = await headOrNull(pathname).catch(() => null);
+        const e = new BlobStateConflictError({ pathname, ifMatch, currentEtag: current?.etag ?? null });
+        console.warn("[store] conditional save refused", e.detail);
+        throw e;
       }
     },
   };
+}
+
+/** Real Blob I/O against a PRIVATE store. `token` is POCKETLAB_STATE_BLOB_TOKEN, never the public clip token. */
+export function vercelBlobStateIO(token: string): BlobStateIO {
+  let mod: typeof import("@vercel/blob") | null = null;
+  const blob = async () => (mod ??= await import("@vercel/blob"));
+  return blobStateIO({
+    async head(pathname) {
+      const { head } = await blob();
+      const h = await head(pathname, { token });
+      return { url: h.url, etag: h.etag, uploadedAt: h.uploadedAt };
+    },
+    async download(url) {
+      const { get } = await blob();
+      const r = await get(url, { access: "private", useCache: false, token, headers: { "cache-control": "no-cache" } });
+      if (!r) return { status: 404, text: null, etag: "", lastModified: null };
+      if (r.statusCode !== 200 || !r.stream) return { status: r.statusCode, text: null, etag: r.blob.etag, lastModified: null };
+      return { status: 200, text: await new Response(r.stream).text(), etag: r.blob.etag, lastModified: r.headers.get("last-modified") };
+    },
+    async put(pathname, body, ifMatch) {
+      const { put } = await blob();
+      const res = await put(pathname, body, {
+        access: "private",
+        token,
+        contentType: "application/json",
+        addRandomSuffix: false,
+        cacheControlMaxAge: 60,
+        ...(ifMatch ? { ifMatch, allowOverwrite: true } : { allowOverwrite: false }),
+      });
+      return { etag: res.etag };
+    },
+    // Only called after head/put threw, so the module is loaded.
+    isNotFound: (err) => Boolean(mod && err instanceof mod.BlobNotFoundError),
+    isPreconditionFailed: (err) => Boolean(mod && err instanceof mod.BlobPreconditionFailedError),
+  });
 }
 
 export function createAdapter(env: NodeJS.ProcessEnv = process.env): StoreAdapter {

@@ -13,6 +13,7 @@
     "reputation": "tsx --conditions=react-server scripts/post-reputation.ts",
     "self:demo": "tsx --conditions=react-server scripts/self-gate-demo.ts",
     "check:x402": "tsx --conditions=react-server scripts/check-x402-supported.ts",
+    "store:diagnose": "tsx --conditions=react-server scripts/store-diagnose.ts",
     "x402:buy": "tsx --conditions=react-server scripts/x402-buy-order.ts",
     "tester:submit": "tsx --conditions=react-server scripts/tester-submit.ts",
     "altana:setup": "tsx --conditions=react-server scripts/altana-setup.ts",
@@ -21,7 +22,7 @@
     "altana:revoke": "tsx --conditions=react-server scripts/altana-revoke.ts",
     "altana:overcap": "tsx --conditions=react-server scripts/altana-overcap.ts",
     "textile:payout": "tsx --conditions=react-server scripts/textile-payout.ts",
-    "test": "POCKETLAB_STORE_DRIVER=memory tsx --conditions=react-server --test \"tests/**/*.test.ts\""
+    "test": "tsx --conditions=react-server --import ./tests/helpers/test-env.ts --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
