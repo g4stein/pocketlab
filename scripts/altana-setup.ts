@@ -26,7 +26,7 @@
  * agent wallet, and that the account holds the key.
  */
 import { envOrNull, hasFlag, requireEnv, run } from "./_env";
-import { localDeps, syncToLive, txLine } from "./_owner";
+import { localDeps, requireDurableStore, syncToLive, txLine } from "./_owner";
 
 import { CELO, formatQuoteLine, signerFromPrivateKey } from "@altananetwork/sdk";
 import { generatePrivateKey } from "viem/accounts";
@@ -69,6 +69,7 @@ run(async () => {
     throw new Error("--send needs ALTANA_SESSION_PRIVATE_KEY in .env.local first, so the granted key is saved before anything is sent. Run with --new-session-key, save the line it prints, then retry.");
   }
   if (envSessionKey && !/^0x[0-9a-fA-F]{64}$/.test(envSessionKey)) throw new Error("ALTANA_SESSION_PRIVATE_KEY must be 0x followed by 64 hex characters");
+  if (send) console.log(`Store      ${requireDurableStore()}`);
   // Dry run without a saved key: a throwaway key, only to price the grant.
   const sessionKey = (envSessionKey ?? generatePrivateKey()) as Hex;
   const sessionSigner = signerFromPrivateKey(sessionKey);

@@ -80,6 +80,7 @@ npm run dev
 | `npm run tester:submit` | Self-signed clip submission |
 | `npm run altana:setup` | Sizes caps from live Textile previews and quotes the grant; `--send` grants the session key, `--sync` pushes it to the deployment |
 | `npm run altana:sync` | Pushes the session saved in the local store (and its proofs) to the deployment without granting again; sends no transaction |
+| `npm run altana:recover` | `--grant-tx 0x…` rebuilds the session from the grant's on-chain events (needs `ALTANA_SESSION_PRIVATE_KEY`) and stores it; `--sync` pushes it live; sends no transaction |
 | `npm run altana:overcap` | Over-cap (or post-revoke) relay simulation with the session key; `--sync` pushes the proof |
 | `npm run altana:revoke` | Quotes the revoke; `--send` revokes in one tx, verifies it and captures the post-revoke refusal |
 | `npm run textile:payout` | Textile FX preview; `--send` settles swap and payout through the session key |
@@ -89,7 +90,7 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 110 tests in 29 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm test        # 112 tests in 30 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 

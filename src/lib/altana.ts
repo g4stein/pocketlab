@@ -39,7 +39,7 @@ import {
   type Signer,
   type Wallet,
 } from "@altananetwork/sdk";
-import { isAddress, type Address, type Hex, type Log, type PublicClient } from "viem";
+import { isAddress, parseAbi, parseEventLogs, toFunctionSelector, type Address, type Hex, type Log, type PublicClient } from "viem";
 
 import { encodeAttributionSuffix, getCeloPublicClient, type VerifyTagResult } from "@/lib/attribution";
 import { assertAttributionTag, CELO_ATTRIBUTION_TAG, TOKENS } from "@/lib/celo-config";
@@ -50,6 +50,7 @@ import {
   headroomFor,
   isSessionPayoutToken,
   PolicyError,
+  SPEND_PERIODS,
   type AltanaRefusal,
   type SessionCall,
   type SessionPayoutToken,
@@ -713,4 +714,76 @@ export async function revokeWithAdminKey(admin: AltanaAdminClient, deps: VerifyD
   const rcpt = await deps.waitForReceipt(res.transactionHash);
   if (rcpt.status !== "success") throw new AltanaExecutionError(`Revoke tx ${res.transactionHash} reverted`, { txHash: res.transactionHash });
   return { state: await recordVerifiedRevoke(res.transactionHash, deps), txHash: res.transactionHash };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Rebuild a granted session from the grant tx's own events                    */
+/* -------------------------------------------------------------------------- */
+
+const ACCOUNT_EVENTS = parseAbi([
+  "event Authorized(bytes32 indexed keyHash, (uint40 expiry, uint8 keyType, bool isSuperAdmin, bytes publicKey) key)",
+  "event CanExecuteSet(bytes32 keyHash, address target, bytes4 fnSel, bool can)",
+  "event SpendLimitSet(bytes32 keyHash, address token, uint8 period, uint256 limit)",
+]);
+
+/** The account's "any function" selector. */
+const ANY_FN_SEL = "0x32323232";
+
+/** Selectors our policy uses, back to the signatures the stored state carries. */
+const KNOWN_SELECTORS: Record<string, string> = Object.fromEntries(
+  ["transfer(address,uint256)", "approve(address,uint256)", "approve(address,address,uint160,uint48)"].map((sig) => [toFunctionSelector(`function ${sig}`), sig]),
+);
+
+/**
+ * Rebuilds AltanaSessionState for `sessionPublicKey` from the account events a
+ * grant tx emitted (Authorized, CanExecuteSet, SpendLimitSet). The chain is the
+ * source of truth: the result holds exactly what the account enforces. Throws
+ * when the tx did not authorize this key on `wallet`.
+ */
+export function sessionStateFromGrantLogs(args: {
+  wallet: Address;
+  sessionPublicKey: Hex;
+  grantTxHash: Hex;
+  logs: readonly Pick<Log, "address" | "topics" | "data">[];
+  nowIso?: string;
+}): AltanaSessionState {
+  const keyHash = keyHashForSessionOrKey(args.sessionPublicKey).toLowerCase();
+  const own = args.logs.filter((l) => l.address.toLowerCase() === args.wallet.toLowerCase());
+  const events = parseEventLogs({ abi: ACCOUNT_EVENTS, logs: own.map((l) => ({ ...l, blockHash: null, blockNumber: null, logIndex: null, transactionHash: null, transactionIndex: null, removed: false })) as Log[], strict: false });
+  const forKey = events.filter((e) => typeof e.args.keyHash === "string" && e.args.keyHash.toLowerCase() === keyHash);
+
+  const auth = forKey.find((e) => e.eventName === "Authorized");
+  if (!auth || auth.eventName !== "Authorized" || !auth.args.key) throw new TxCheckError(`Tx ${args.grantTxHash} did not authorize this session key on ${args.wallet}`, 422, "TX_INVALID");
+
+  const calls: AltanaSessionState["permissions"]["calls"] = [];
+  const spend: AltanaSessionState["permissions"]["spend"] = [];
+  for (const e of forKey) {
+    if (e.eventName === "CanExecuteSet" && e.args.can && e.args.target && e.args.fnSel) {
+      const sel = e.args.fnSel.toLowerCase();
+      if (sel === ANY_FN_SEL) calls.push({ to: e.args.target });
+      else calls.push({ to: e.args.target, signature: KNOWN_SELECTORS[sel] ?? sel });
+    }
+    if (e.eventName === "SpendLimitSet" && e.args.token !== undefined && e.args.limit !== undefined && e.args.period !== undefined) {
+      const period = SPEND_PERIODS[Number(e.args.period)];
+      if (!period) throw new TxCheckError(`Unknown spend period ${e.args.period} in ${args.grantTxHash}`, 422, "TX_INVALID");
+      const token = e.args.token.toLowerCase() === "0x0000000000000000000000000000000000000000" ? undefined : e.args.token;
+      spend.push({ ...(token ? { token } : {}), limit: e.args.limit.toString(), period });
+    }
+  }
+  if (!calls.length || !spend.length) throw new TxCheckError(`Tx ${args.grantTxHash} set no call or spend permissions for this key`, 422, "TX_INVALID");
+
+  const at = args.nowIso ?? nowIso();
+  return {
+    id: newId("altana_session"),
+    walletAddress: args.wallet,
+    sessionPublicKey: args.sessionPublicKey,
+    keyId: keyIdForSessionOrKey(args.sessionPublicKey),
+    keyHash: keyHashForSessionOrKey(args.sessionPublicKey),
+    expiry: Number(auth.args.key.expiry),
+    permissions: { calls, spend },
+    status: "active",
+    grantTxHash: args.grantTxHash,
+    createdAt: at,
+    updatedAt: at,
+  };
 }
