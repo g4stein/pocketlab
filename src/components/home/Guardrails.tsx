@@ -12,6 +12,7 @@ import { postJson } from "@/lib/client/api";
 import { useClockEpoch, useNow } from "@/lib/client/use-clock";
 import { TOKENS } from "@/lib/celo-config";
 import { addressUrl, countdown, formatToken, formatUnits, truncateMiddle } from "@/lib/format";
+import { ALTANA_REVOKE_DEMO } from "@/lib/repo-refs";
 
 /** Calibration values. Labeled "simulated" everywhere they appear. */
 const PREVIEW = {
@@ -205,13 +206,31 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
                     <TxRef hash={session.grantTxHash} compact />
                   </dd>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <dt className="label w-20">Revoke tx</dt>
-                  <dd>
-                    <TxRef hash={session.revokeTxHash} compact />
-                  </dd>
-                </div>
+                {session.revokeTxHash && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <dt className="label w-20">Revoke tx</dt>
+                    <dd>
+                      <TxRef hash={session.revokeTxHash} compact />
+                    </dd>
+                  </div>
+                )}
               </dl>
+            )}
+            {!isPreview && (
+              <div className="grid gap-2 rounded-xl border border-line p-4 text-[14px]">
+                <p className="label">Revoke demo · {ALTANA_REVOKE_DEMO.date} · same wallet, throwaway key</p>
+                <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>Grant <TxRef hash={ALTANA_REVOKE_DEMO.grantTx} compact /></span>
+                  <span>Use <TxRef hash={ALTANA_REVOKE_DEMO.useTx} compact /></span>
+                  <span>Revoke <TxRef hash={ALTANA_REVOKE_DEMO.revokeTx} compact /></span>
+                </p>
+                <ul className="grid gap-0.5 text-[13px] text-ink-2">
+                  {ALTANA_REVOKE_DEMO.refusals.map((r) => (
+                    <li key={r}>✕ {r}</li>
+                  ))}
+                </ul>
+                <p className="text-[13px] text-ink-3">The live payout session above stays armed so testers keep getting paid.</p>
+              </div>
             )}
           </div>
 
@@ -223,7 +242,7 @@ export function Guardrails({ mode, session }: { mode: "preview" | "live"; sessio
                 type="button"
                 disabled={!guardOpen || revoked || busy || !isPreview}
                 onClick={revoke}
-                className="btn danger h-full! w-full flex-col gap-2! rounded-xl! whitespace-normal disabled:opacity-60"
+                className="btn danger h-full! w-full flex-col gap-2! rounded-xl! whitespace-normal disabled:opacity-85"
               >
                 <Power size={22} aria-hidden />
                 {revoked ? "Revoked" : isPreview ? "Revoke Altana session" : "Revoke from owner script"}

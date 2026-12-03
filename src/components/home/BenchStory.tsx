@@ -9,7 +9,7 @@ import { SourceBadge } from "@/components/ui";
 import type { BenchCase, BenchRun } from "@/lib/bench-model";
 import { useCases } from "@/lib/client/use-cases";
 import { formatToken, networkLabel, platformLabel, timecode, viewportLabel } from "@/lib/format";
-import { CALIBRATION_PREVIEW, PREVIEW_CASE_ID } from "@/lib/preview-fixture";
+import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
 
 import { Guardrails } from "./Guardrails";
 import { Ledger } from "./Ledger";
@@ -59,9 +59,13 @@ function CaseSwitcher({ cases, selected, onSelect, loading, error }: { cases: Be
 export function BenchStory() {
   const { cases: live, loading, error, readAt, refresh } = useCases();
   const { status } = useSystemStatus();
-  const [selectedId, setSelectedId] = useState(PREVIEW_CASE_ID);
+  // Open on real mainnet data: the latest funded case with a submitted run, else any funded case.
+  // The calibration sample stays one click away in the case switcher.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const cases = useMemo(() => [CALIBRATION_PREVIEW, ...live], [live]);
-  const selected = cases.find((c) => c.id === selectedId) ?? CALIBRATION_PREVIEW;
+  const funded = live.filter((c) => c.source === "store" && c.fundedOnchain);
+  const defaultLive = funded.find((c) => c.before?.verdict) ?? funded[0];
+  const selected = cases.find((c) => c.id === selectedId) ?? defaultLive ?? CALIBRATION_PREVIEW;
   const mode = selected.source === "preview" ? "preview" : "live";
 
   return (
