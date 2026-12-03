@@ -193,6 +193,30 @@ export const AltanaSessionStateSchema = z.object({
 });
 export type AltanaSessionState = z.infer<typeof AltanaSessionStateSchema>;
 
+/**
+ * A human tester onboarded through PocketLab. PocketLab holds their Self agent
+ * key (encrypted with TESTER_KEY_SECRET) and signs claims for them.
+ */
+export const TesterSchema = z.object({
+  id: z.string(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+  /** sha256 of the browser cookie token; the token itself is never stored. */
+  cookieHash: z.string(),
+  status: z.enum(["pending", "registered", "failed", "expired"]),
+  agentAddress: Address,
+  selfAgentId: UintString.optional(),
+  /** Sealed (AES-256-GCM) Self agent private key, set once registered. */
+  sealedAgentKey: z.string().optional(),
+  /** Sealed rotating Self registration session token, while pending. */
+  sealedSessionToken: z.string().optional(),
+  deepLink: z.string().optional(),
+  scanUrl: z.string().optional(),
+  registrationExpiresAt: IsoDate.optional(),
+  error: z.string().optional(),
+});
+export type Tester = z.infer<typeof TesterSchema>;
+
 export const DatabaseSchema = z.object({
   version: z.literal(1),
   cases: z.array(QACaseSchema),
@@ -201,6 +225,7 @@ export const DatabaseSchema = z.object({
   receipts: z.array(ReceiptEventSchema),
   sybilLog: z.array(SybilCheckLogSchema),
   altanaSessions: z.array(AltanaSessionStateSchema),
+  testers: z.array(TesterSchema).default([]),
 });
 export type Database = z.infer<typeof DatabaseSchema>;
 
@@ -212,6 +237,7 @@ const emptyDatabase = (): Database => ({
   receipts: [],
   sybilLog: [],
   altanaSessions: [],
+  testers: [],
 });
 
 /* -------------------------------------------------------------------------- */
