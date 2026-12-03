@@ -175,8 +175,8 @@ AGENT_WALLET_ADDRESS  (= EOA of AGENT_PRIVATE_KEY = Altana smart-account address
 │    ├─ admin key   = AGENT_PRIVATE_KEY    (owner only; local setup scripts; never on Vercel)
 │    └─ session key = ALTANA_SESSION_PRIVATE_KEY (server; chain-enforced limits)
 │         permissions.calls  = allowlist: USD₮, local tokens, Textile reactor, Permit2, ERC-8004 registry
-│         permissions.spend  = USD₮ cap per day (fees included) [+ caps per local token]
-│         expiry             = now + ALTANA_SESSION_TTL_HOURS
+│         permissions.spend  = USD₮ cap per day + a cap per local token + a CELO cap for relay fees
+│         expiry             = one fixed date covering judging (see §8; each new key costs a Keystore fee)
 │         revoke             = client.revokeSession(...) → one tx, shown in the demo
 │
 ├─ Keystore / Altana XP              grant is recorded in the KeyStore 0x83b3…d27c; XP is credited
@@ -186,7 +186,8 @@ AGENT_WALLET_ADDRESS  (= EOA of AGENT_PRIVATE_KEY = Altana smart-account address
 │                                    (createdWith=altana), or registerAgentIdentity(); agentId → ERC8004_AGENT_ID
 │
 ├─ ERC-8021 attribution              every execute() ends with "altana,celo_66e4368ef8c6"
-│                                    (Schema 0, merged; verified identical to toDataSuffix)
+│                                    (Schema 0, merged; verified on mainnet, §8). grantSession, revokeSession
+│                                    and the automatic ERC-8004 registration are NOT tagged (§6.16)
 │
 ├─ x402 seller PayTo                 PAYTO_ADDRESS = AGENT_WALLET_ADDRESS; register it on Loops
 │                                    (x402 settlements carry no tag today)
@@ -201,7 +202,7 @@ Rules this implies:
 1. **One tagging path.** Every PocketLab-initiated tx goes through `altanaClient.execute(...)` with `appCode` set. If we ever send from a raw viem client, it must be `createWalletClient(...).extend(withAttribution(CELO_ATTRIBUTION_TAG))`. The tag guard in `celo-config.ts` throws on a blank or malformed tag.
 2. **Payouts are ERC-20 `transfer` calls.** Altana only tags calls that carry data. **A session key sends a plain native-CELO transfer untagged** (`attribution.d.ts:44`). Never pay out in native CELO from the session.
 3. **Textile swaps:** request the quote as a wallet-only taker (no API key), or with an API key and `includeAttribution: false`. Execute the returned `approve` and `swap` calls through `execute(...)`, which adds our tag. Never let Textile add `textile_api`, because indexers read only the last tag and one of the two would be lost.
-4. **Smart-account hashes for Loops.** Altana sends through its relay and Porto's Orchestrator, so the outer tx `from` is the relay, not our wallet. Per SKILL.md, "Find it" cannot discover smart-account txs; **paste the hash** on the Loops Celo checklist. To verify, use `verifyTx({ client, hash })`. It reads Orchestrator intents and returns `sender` (our wallet) for Celo Orchestrator `0xAF140d…9751`. **Open item:** confirm that the first real `execute` targets that Orchestrator. If `verifyTx` returns null, pass the observed `to` in `orchestrators: [...]`, or fall back to Altana's `parseAttribution(tx.input)`.
+4. **Smart-account hashes for Loops.** Altana sends through its relay and Porto's Orchestrator, so the outer tx `from` is the relay, not our wallet. Per SKILL.md, "Find it" cannot discover smart-account txs; **paste the hash** on the Loops Celo checklist. To verify, use `verifyTx({ client, hash })`. It reads Orchestrator intents and returns `sender` (our wallet) for Celo Orchestrator `0xAF140d…9751`. **Confirmed:** the relay's `wallet_getCapabilities` lists that Orchestrator (0.5.5), and `verifyTx` credited our first session `execute` to `0xA52e…ea4e` (§8).
 
 ---
 
@@ -262,18 +263,49 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 13. **Vercel storage.** `src/lib/store.ts` writes to `/tmp` on Vercel. That storage is ephemeral and per instance: fine for demos, not durable. For real persistence, add a KV or Postgres adapter behind the same `StoreAdapter` interface.
 14. **`tsc --noEmit` on a fresh clone** fails on `LayoutProps` until Next generates `.next/types`. The `typecheck` script runs `next typegen && tsc --noEmit`.
 15. **The Self SDK brings ethers v6.** Keep its imports in server-only modules (`import "server-only"`) so ethers never reaches the client bundle.
+16. **Altana only tags `execute()`.** In 1.2.0, `tagCalls` is called only from `execute.js:195`. `grantSession` and the automatic ERC-8004 registration ignore `appCode`, so both setup txs in §8 carry no tag (not even `altana`). Reported in `docs/altana-review.md`. Assume `revokeSession` is untagged too until checked.
+17. **Keystore registration fee.** On Celo it is oracle-priced in USD and paid in CELO: ~9.7 CELO (~$0.55) per key, charged twice on a wallet's first grant (admin + session key). Every new registered session key pays it again, so one long-lived session is the budget plan. `register: false` skips the session-key fee but not the first admin one.
+18. **Relay must know the wallet first.** Before `createWallet({ signer })`, the relay answered `eoa not delegated`, yet `quoteGrantSession` still reported `complete: true`. `scripts/altana-setup.mts` now provisions first (off-chain, free).
+19. **Every ERC-20 the session sends needs a spend limit**, or the account reverts with `NoSpendPermissions`. Relay fees also need a native (CELO) limit: a plain session transfer costs ~0.11 CELO.
+20. **Textile minimum.** Every Celo USD₮ corridor has a 1 USD₮ minimum sell (`GET /v2/rfq/levels`, read 2026-12-03).
 
 ---
 
-## 7. Open items before the first mainnet tx
-- [ ] Fund `AGENT_WALLET_ADDRESS` with a little CELO or USD₮ for relay fees (hackathon faucets are listed on the Loops page).
-- [ ] First `grantSession`: run `verifyTx` / `verifyIntents` on the grant hash and confirm `codes` includes `celo_66e4368ef8c6` and `sender` is our wallet.
-- [ ] Confirm the Altana relay's Celo Orchestrator address matches `ORCHESTRATOR_ADDRESSES.celo`.
+## 7. Open items
+- [x] Fund the agent wallet (33.39 CELO + 0.10 USD₮ received).
+- [x] First tagged tx verified with `verifyTx` / `verifyIntents` (§8).
+- [x] Altana relay's Celo Orchestrator = `ORCHESTRATOR_ADDRESSES.celo` (`0xAF140d…9751`).
+- [ ] Paste the first tagged hash on the Loops Celo checklist (marks that check only; it does not submit the project).
 - [ ] Get an x402.celo.org API key and register the PayTo on Loops.
+- [ ] Back up `.secrets/self/session.json` and `.secrets/altana/session.key` (they exist only in the sandbox).
+- [ ] Quote `revokeSession` before the demo; plan the on-camera revoke on a cheap `register: false` demo session.
+- [ ] Stablecoin Corridors track needs ≥ 1 USD₮ for one Textile swap (optional; wallet holds 0.10).
 
 ---
 
-## 8. Sources
+## 8. Mainnet setup log (for the demo video and submission)
+
+All on Celo mainnet (42220). Agent wallet: `0xA52e666d71AE89a6656EE8b04b8Ee032D0a7ea4e`.
+
+| Item | Value | Tagged? |
+|---|---|---|
+| Self Agent ID | **252** (wallet-free; passport proof valid to 2027-12-03). Check: `GET https://agent-api.self.xyz/api/agent/info/42220/252` | n/a |
+| Altana session grant + Keystore registration | [`0x0febe313…f24c`](https://celoscan.io/tx/0x0febe313d84951d2527fbcd8f2b1a17c1c398db75de3eac51733f0cfbd28f24c), block 84411828 | no (§6.16) |
+| ERC-8004 identity (PocketLab) | **agentId 10232**, owner = agent wallet, [`0xbe7bda10…86c3`](https://celoscan.io/tx/0xbe7bda10e1045f3637012cc8be26bab8b619aaa93a5fd60d0a06f7f17ce786c3) | no (§6.16) |
+| **First tagged tx** (session key, 0.01 USD₮ to self) | [`0x19932063…88b2`](https://celoscan.io/tx/0x19932063b6148bcb822712fa4c59637971f6a096cbc3cc898f557844a74f88b2): `altana,celo_66e4368ef8c6`, sender = agent wallet | **yes** |
+
+Session key (public half in `/projects/sandbox/.secrets/altana/session.json`):
+- expiry **2026-12-14 14:00 UTC**
+- 10 allowed contracts: USD₮, cNGN, IDRX, wARS, wBRL, wMXN, wCOP, Textile reactor, Permit2, ERC-8004 registry
+- 8 daily caps: 3 USD₮; ~$3 each of cNGN / IDRX / wARS / wBRL / wMXN / wCOP; 3 CELO for relay fees
+
+Cost: grant + ERC-8004 19.14 CELO; tag test 0.11 CELO. Balance after: 14.14 CELO, 0.10 USD₮.
+
+Reproduce: `npx tsx scripts/altana-setup.mts` (quote only), `--provision`, `--grant`; then `npx tsx scripts/altana-tag-test.mts`.
+
+---
+
+## 9. Sources
 - `.kiro/skills/loops-agents-open-for-business/SKILL.md` (v0.6.0)
 - Loops House event page: https://www.loops.house/agents-open-for-business (track requirements, token table, FAQ)
 - Celo x402 facilitator skill: https://x402.celo.org/skill.md
