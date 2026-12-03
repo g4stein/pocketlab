@@ -234,7 +234,10 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
   - `src/lib/self-gate.ts:124`: fail closed if no human nullifier is returned
   - `src/lib/self-gate.ts:230-234`: per-human limit, one active first attempt per nullifier per case, across all of that human's agents
   - `src/app/api/cases/[caseId]/claim/route.ts`: the endpoint that calls it
-  - Tested 2026-12-03 against `next start` with agent #252: unsigned → 401, unregistered agent → 401, tampered body → 401, verified → 201, same human again → 409, exact replay → 401. The two-agents-one-human case shares the same code path but needs a second registered agent to demo.
+  - Tested 2026-12-03 against `next start` with agent #252: unsigned → 401, unregistered agent → 401, tampered body → 401, verified → 201, same human again → 409, exact replay → 401. 
+- [x] **Two agents from the same person share one limit.** Agents #252 (`0xA52e…ea4e`) and #254 (`0xEB2D…20ae`) were registered with the same passport. The registry confirms it: `sameHuman(252, 254) = true`, same nullifier, `getAgentCountForHuman = 2`. Tested 2026-12-03:
+  - #252 claims case A → 201; #254 claims case A → **409** "Another agent of the same verified human already claimed this case"
+  - #254 claims case B → 201; #252 claims case B → **409**
 - [ ] The demo shows a verified agent paying or getting paid and an **unverified agent turned away**. With a per-person limit, **two agents from the same person share one limit** (our 1-first-attempt-reward-per-nullifier rule).
 - [ ] ERC-8004 identity.
 - [ ] A public X post with what we built, a demo clip and the repo link, tagging @selfxyz and @Celo.
@@ -295,6 +298,7 @@ All on Celo mainnet (42220). Agent wallet: `0xA52e666d71AE89a6656EE8b04b8Ee032D0
 | Item | Value | Tagged? |
 |---|---|---|
 | Self Agent ID | **252** (wallet-free; passport proof valid to 2027-12-03). Check: `GET https://agent-api.self.xyz/api/agent/info/42220/252` | n/a |
+| Self Agent ID (second agent, same human) | **254**, `0xEB2Dd12d83aee94B7D4F58C7CF1299f55eb820ae`, key in `/projects/sandbox/.secrets/self2/`. Used for the shared-limit demo | n/a |
 | Altana session grant + Keystore registration | [`0x0febe313…f24c`](https://celoscan.io/tx/0x0febe313d84951d2527fbcd8f2b1a17c1c398db75de3eac51733f0cfbd28f24c), block 84411828 | no (§6.16) |
 | ERC-8004 identity (PocketLab) | **agentId 10232**, owner = agent wallet, [`0xbe7bda10…86c3`](https://celoscan.io/tx/0xbe7bda10e1045f3637012cc8be26bab8b619aaa93a5fd60d0a06f7f17ce786c3) | no (§6.16) |
 | **First tagged tx** (session key, 0.01 USD₮ to self) | [`0x19932063…88b2`](https://celoscan.io/tx/0x19932063b6148bcb822712fa4c59637971f6a096cbc3cc898f557844a74f88b2): `altana,celo_66e4368ef8c6`, sender = agent wallet | **yes** |
