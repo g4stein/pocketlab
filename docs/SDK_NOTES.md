@@ -362,3 +362,26 @@ Checked 2026-11-30 against `@altananetwork/sdk` 1.2.0 `.d.ts`/`errors.js`, Porto
 | `npm run textile:payout -- --to wBRL --amount 2.50 --recipient 0x…` | dry run: keyless preview. `--send` settles (two tagged txs). |
 
 `npm run self:demo` needs no sync: it calls the deployment, which writes its gate log to the private store itself.
+
+---
+
+## 11. Self Agent IDs and test-wallet consolidation (2026-12-03)
+
+The entry's single agent wallet stays **`0xC5635c2803c775eC65D61c6d86B2efF8B2b898bA`** (ERC-8004 #10203).
+
+**Self Agent IDs (wallet-free, same passport, Celo mainnet):**
+
+| agentId | Agent address | Use |
+|---|---|---|
+| **252** | `0xA52e666d71AE89a6656EE8b04b8Ee032D0a7ea4e` | PocketLab's own Self Agent ID (`SELF_AGENT_ID=252`). Check: `GET https://agent-api.self.xyz/api/agent/info/42220/252` |
+| **254** | `0xEB2Dd12d83aee94B7D4F58C7CF1299f55eb820ae` | Second agent of the same human, for the shared-limit demo |
+
+Registry reads: `sameHuman(252, 254) = true`, equal nullifiers, `getAgentCountForHuman = 2`. Proofs are fresh until 2027-12-03. Keys are held outside the repo.
+
+**Retired test wallet `0xA52e…ea4e`.** A parallel session set it up as a second Altana wallet (ERC-8004 #10232, not used by the entry). It was used to reproduce the Altana findings in `docs/altana-review.md`, then consolidated:
+- funds moved to the agent wallet (12.91 CELO + 0.07 USD₮, tagged `altana,celo_66e4368ef8c6`): [`0x13cbbfc4…b5f9`](https://celoscan.io/tx/0x13cbbfc479b934dab579d03143601a773c848916b65992f46b3698a65883b5f9)
+- its session key revoked: [`0x0ef349a8…b6d6`](https://celoscan.io/tx/0x0ef349a877349b2c0ddb469c3fa454570e39478f54715cb70435d5131c21b6d6). On-chain `accountHasKey` = false; only the admin key remains.
+
+Its earlier x402 / payout / revoke-demo txs are credited to `0xA52e`, not to the entry's wallet. Do not list them as entry traction.
+
+**Altana product review draft:** `docs/altana-review.md`. It covers two findings: `grantSession` and the automatic ERC-8004 registration ignore `appCode`; and `quoteGrantSession` returns `complete: true` while the relay still answers `eoa not delegated`. It is not posted yet.
