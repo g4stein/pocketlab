@@ -244,8 +244,15 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 
 ### Altana Smart Agentic Wallets
 - [ ] The agent acts from an Altana wallet on Celo mainnet.
-- [ ] ≥ 1 session key with a spend cap, contract allowlist or expiry, **shown in the demo**. We plan all three.
-- [ ] The demo shows a **revoke tx** and the agent being stopped.
+- [x] ≥ 1 session key with a spend cap, contract allowlist or expiry. Main session: 8 caps, 10 allowed contracts, expiry 14 Dec (§8). Show it in the demo video.
+- [x] **Revoke tx and the agent stopped** (`scripts/altana-revoke-demo.mts`, run 2026-12-03 on a throwaway session; main session untouched):
+  1. grant demo session (USD₮ only, 0.02 USD₮/day, 24 h, `register: false`): [`0x08854f9c…bd74`](https://celoscan.io/tx/0x08854f9c469a9f2d78c6e54741b3a356939851bae5f5402e94eefdabf368bd74)
+  2. use: 0.001 USD₮, tagged `altana,celo_66e4368ef8c6`: [`0xd0d11b59…6c54`](https://celoscan.io/tx/0xd0d11b59ff40ef95964a8f458934322a8dac6f8711a3c84f73e74c1487616c54)
+  3. 0.05 USD₮ over the 0.02 cap → refused before sending (`spend_limit_exceeded`)
+  4. call to cNGN (not allowlisted) → refused before sending (`call_not_permitted`)
+  5. **revoke** (one tx): [`0x2bc22c85…6f06`](https://celoscan.io/tx/0x2bc22c857c09182bea027b9045428f827bf155e5839fccb222d5bcf4d3696f06)
+  6. same 0.001 USD₮ with the revoked key → refused ("Key hash … is unknown"). On-chain `accountHasKey`: demo key **false**, main key **true**.
+  Cost ≈ 0.57 CELO.
 - [ ] ERC-8004 identity.
 - [ ] Put the Keystore-registered wallet address in the submission (XP goes there). Optional: product reviews in Altana's Telegram "SDK - Bug Report" channel, each with a tx hash.
 
