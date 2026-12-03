@@ -85,6 +85,7 @@ npm run dev
 | `npm run altana:sync` | Pushes the session saved in the local store (and its proofs) to the deployment without granting again; sends no transaction |
 | `npm run altana:recover` | `--grant-tx 0x…` rebuilds the session from the grant's on-chain events (needs `ALTANA_SESSION_PRIVATE_KEY`) and stores it; `--sync` pushes it live; sends no transaction |
 | `npm run altana:overcap` | Over-cap (or post-revoke) relay simulation with the session key; `--sync` pushes the proof |
+| `npm run altana:demo-revoke` | Altana track demo on a **throwaway** session (the live payout session is untouched): `grant` → `use` (tagged) → `overcap` and `offlist` refused → `revoke` → `after` refused. No step argument = quote only |
 | `npm run altana:revoke` | Quotes the revoke; `--send` revokes in one tx, verifies it and captures the post-revoke refusal |
 | `npm run textile:payout` | Textile FX preview; `--send` settles swap and payout through the session key |
 
