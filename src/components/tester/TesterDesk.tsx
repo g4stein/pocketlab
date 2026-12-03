@@ -89,6 +89,8 @@ export function TesterDesk() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const bounty = bounties.find((b) => b.id === selectedId) ?? live[0] ?? CALIBRATION_PREVIEW;
   const isPreview = bounty.source === "preview";
+  // A retest is its own case: submissions go to it, not to the original (which is already paid).
+  const jobId = bounty.retestCaseId ?? bounty.id;
   const [device, setDevice] = useState<DetectedDevice | null>(null);
   useEffect(() => {
     let alive = true;
@@ -188,7 +190,7 @@ export function TesterDesk() {
       const mime = clip.file.type as ClipMime;
       const manifest = {
         v: 1,
-        jobId: bounty.id,
+        jobId,
         verdict: outcome === "pass" ? "pass" : "fail",
         ...(outcome === "bug" ? { failure: { atSec: Math.round(failAt * 10) / 10, label: failLabel.trim() } } : {}),
         durationSec: Math.max(0.1, Math.round(duration * 10) / 10),
@@ -219,10 +221,10 @@ export function TesterDesk() {
         // Larger clip: Self-signed upload token, direct upload to Vercel Blob, then a signed JSON manifest.
         setBusy("Requesting an upload slot…");
         const rand = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
-        const pathname = `clips/${bounty.id}/${rand}.${CLIP_EXT[mime]}`;
+        const pathname = `clips/${jobId}/${rand}.${CLIP_EXT[mime]}`;
         const multipart = clip.size > 5 * 1024 * 1024;
         const tokenUrl = `${window.location.origin}/api/uploads/token`;
-        const tokenBody = JSON.stringify({ type: "blob.generate-client-token", payload: { pathname, multipart, clientPayload: JSON.stringify({ jobId: bounty.id, clipSha256 }) } });
+        const tokenBody = JSON.stringify({ type: "blob.generate-client-token", payload: { pathname, multipart, clientPayload: JSON.stringify({ jobId, clipSha256 }) } });
         const tokenRes = await fetch(tokenUrl, { method: "POST", headers: { ...(await signAgentRequest(agent, "POST", tokenUrl, tokenBody)), "content-type": "application/json" }, body: tokenBody });
         const tokenJson = (await tokenRes.json().catch(() => null)) as { clientToken?: string } | null;
         if (!tokenRes.ok || !tokenJson?.clientToken) {
@@ -285,7 +287,10 @@ export function TesterDesk() {
                       }`}
                     >
                       <span className="flex items-start justify-between gap-3">
-                        <span className="leading-snug font-medium">{b.title}</span>
+                        <span className="leading-snug font-medium">
+                          {b.retestCaseId && <span className="label mr-2 text-accent-ink!">Post-fix retest</span>}
+                          {b.title}
+                        </span>
                         <span className="score shrink-0 text-[20px]!">{formatToken(b.rewardUsdt)}</span>
                       </span>
                       <span className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">

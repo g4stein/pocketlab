@@ -190,7 +190,8 @@ export function listBenchCases(db: Database, opts: BenchViewOptions = {}): Bench
         releaseUrl: c.releaseUrl,
         task: c.task,
         device: deviceFor(c),
-        rewardUsdt: c.rewardUsdt,
+        // The open job is the retest once one was ordered: show its reward, not the original's.
+        rewardUsdt: retest?.rewardUsdt ?? c.rewardUsdt,
         status: retest?.status ?? c.status,
         before: firstRun ? toBenchRun(db, c, firstRun, "RUN #01", opts) : null,
         after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02", opts) : null,
