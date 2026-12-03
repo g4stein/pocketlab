@@ -232,7 +232,7 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 - [x] The service checks the human proof (`SelfAgentVerifier` or a registry read) **before** it serves, pays or limits an agent. **Link the `file:line`:**
   - `src/lib/self-gate.ts:97`: `SelfAgentVerifier.verify` on the raw body (mainnet registry, fresh proof, Self provider, replay protection)
   - `src/lib/self-gate.ts:124`: fail closed if no human nullifier is returned
-  - `src/lib/self-gate.ts:230-234`: per-human limit, one active first attempt per nullifier per case, across all of that human's agents
+  - `src/lib/self-gate.ts:231-235`: per-human limit, one active first attempt per nullifier per case, across all of that human's agents
   - `src/app/api/cases/[caseId]/claim/route.ts`: the endpoint that calls it
   - Tested 2026-12-03 against `next start` with agent #252: unsigned → 401, unregistered agent → 401, tampered body → 401, verified → 201, same human again → 409, exact replay → 401. 
 - [x] **Two agents from the same person share one limit.** Agents #252 (`0xA52e…ea4e`) and #254 (`0xEB2D…20ae`) were registered with the same passport. The registry confirms it: `sameHuman(252, 254) = true`, same nullifier, `getAgentCountForHuman = 2`. Tested 2026-12-03:
@@ -304,6 +304,7 @@ All on Celo mainnet (42220). Agent wallet: `0xA52e666d71AE89a6656EE8b04b8Ee032D0
 | **First tagged tx** (session key, 0.01 USD₮ to self) | [`0x19932063…88b2`](https://celoscan.io/tx/0x19932063b6148bcb822712fa4c59637971f6a096cbc3cc898f557844a74f88b2): `altana,celo_66e4368ef8c6`, sender = agent wallet | **yes** |
 | Fund demo dev agent `0x234d…5c4a` (0.03 USD₮, session key) | [`0x7e01011c…f0d9`](https://celoscan.io/tx/0x7e01011c037c2d84561054f12ae50782df5c4a1e6bc6db0f757b2bb8cda2f0d9) | **yes** |
 | **First x402 payment** via `api.x402.celo.org` (dev agent orders a QA case, 0.01 USD₮ → PayTo `0xA52e…ea4e`) | [`0x1e350083…1c66`](https://celoscan.io/tx/0x1e350083cc2cbea4ca6358b23e95b52876b32a8834a7a7ba957cd65ddced1c66), block 84414796. `POST /api/cases` → 201; receipt linked to the case by the settle hook | no (facilitator writes no tag yet; PayTo registration counts) |
+| **First tester payout** (verified tester #254 submits a clip, auto-accepted, paid 0.01 USD₮ from the agent wallet via the Altana session) | [`0x0d4342ca…53a0`](https://celoscan.io/tx/0x0d4342cafce52b7ac020b73a30db0406bd9387017aca9a9c2d02bd8abd1153a0), block 84416344, `verifyTx`: `altana,celo_66e4368ef8c6`, sender = agent wallet | **yes** |
 
 The demo dev agent is team-funded: its payments prove the flow, not independent traction.
 

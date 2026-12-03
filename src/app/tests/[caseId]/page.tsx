@@ -63,10 +63,9 @@ async function TestDetail({ params }: { params: Promise<{ caseId: string }> }) {
         </p>
       </section>
 
-      {c.status === "open" ? (
-        <ClaimPanel caseId={c.id} />
-      ) : (
-        <p className="rounded-xl bg-black/5 p-4 dark:bg-white/10">This test has already been claimed.</p>
+      <ClaimPanel caseId={c.id} claimable={c.status === "open"} />
+      {c.status !== "open" && (
+        <p className="text-sm opacity-60">This test is no longer open to new testers.</p>
       )}
     </>
   );

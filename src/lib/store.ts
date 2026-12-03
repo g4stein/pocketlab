@@ -81,7 +81,11 @@ export const TestRunSchema = z.object({
   /** Where the tester wants to be paid (USD₮ or a local stablecoin via Textile FX). */
   payoutToken: TokenSymbol.default("USDT"),
   payoutAddress: Address,
-  status: z.enum(["claimed", "recording", "submitted", "accepted", "rejected", "paid", "expired"]),
+  status: z.enum(["claimed", "recording", "submitted", "accepted", "paying", "rejected", "paid", "expired"]),
+  /** ReceiptEvent of the payout transfer, once paid. */
+  payoutReceiptId: z.string().optional(),
+  /** Last payout error, if a payout attempt failed (the run stays "accepted" for retry). */
+  payoutError: z.string().optional(),
   /** For a retest: the earlier run whose clip forms the "Before" side. */
   beforeRunId: z.string().optional(),
 });
@@ -93,7 +97,12 @@ export const SubmissionSchema = z.object({
   runId: z.string(),
   caseId: z.string(),
   createdAt: IsoDate,
-  clipUrl: z.url(),
+  /** Where the clip can be watched: an absolute URL or an app path like /api/clips/<id>. */
+  clipUrl: z.string().min(1),
+  /** Storage key used by the clip store. */
+  clipKey: z.string().min(1),
+  clipMimeType: z.string().regex(/^video\/[a-z0-9.+-]+$/),
+  clipBytes: z.number().int().positive(),
   clipSha256: z.string().regex(/^[0-9a-f]{64}$/),
   clipDurationSec: z.number().positive().max(600),
   device: z.object({

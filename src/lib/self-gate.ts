@@ -158,6 +158,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<TestRun["status"]> = new Set([
   "recording",
   "submitted",
   "accepted",
+  "paying",
   "paid",
 ]);
 
