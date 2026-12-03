@@ -24,6 +24,12 @@ export const CELO_CAIP2 = "eip155:42220" as const;
 export const CELO_DEFAULT_RPC_URL = "https://forno.celo.org";
 export const CELO_EXPLORER_URL = "https://celoscan.io";
 
+/**
+ * PocketLab's one public agent wallet (Altana smart account, Self Agent ID #252,
+ * ERC-8004 #10232). Default x402 PayTo. Public address only; no key here.
+ */
+export const POCKETLAB_AGENT_WALLET: Address = getAddress("0xA52e666d71AE89a6656EE8b04b8Ee032D0a7ea4e");
+
 /* -------------------------------------------------------------------------- */
 /* ERC-8021 attribution                                                        */
 /* -------------------------------------------------------------------------- */

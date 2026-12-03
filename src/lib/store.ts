@@ -62,6 +62,8 @@ export const QACaseSchema = z.object({
   retestTesterNullifier: UintString.optional(),
   /** ReceiptEvent id of the x402 payment that funded this case. */
   fundingReceiptId: z.string().optional(),
+  /** sha256 of the x402 payment payload; links the case to its settlement. */
+  paymentRef: z.string().optional(),
 });
 export type QACase = z.infer<typeof QACaseSchema>;
 
