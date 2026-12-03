@@ -258,7 +258,7 @@ function ReplayImpl({ variant, t, showAnnotations = true }: { variant: ReplayVar
       <text x={18} y={17} fontSize="11" fill="#1E1D1A" fontFamily="var(--font-jetbrains-mono)">09:41</text>
       <rect x={316} y={8} width={24} height={10} rx={2} fill="none" stroke="#1E1D1A" />
       <rect x={318} y={10} width={14} height={6} fill="#1E1D1A" />
-      <text x={300} y={17} textAnchor="end" fontSize="10" fill="#1E1D1A" fontFamily="var(--font-jetbrains-mono)">3G</text>
+      <text x={300} y={17} textAnchor="end" fontSize="10" fill="#1E1D1A" fontFamily="var(--font-jetbrains-mono)">5G</text>
 
       {activeTap && (
         <circle

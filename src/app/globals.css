@@ -34,13 +34,13 @@
   --card: #fffdf9;
   --ink: #1c1814;
   --ink-2: #5c544c;
-  --ink-3: #746b62;
+  --ink-3: #6b625a;
   --line: #e3ded4;
   --line-2: #cec7bb;
   --accent: #1daf9c;
   --accent-ink: #0c6b5f;
   --tint: #dcefea;
-  --warn: #c4561c;
+  --warn: #a94a17;
   --warn-tint: #f6e7dc;
   /* PocketLab addition: failures, refusals, revokes. */
   --fail: #c8362a;

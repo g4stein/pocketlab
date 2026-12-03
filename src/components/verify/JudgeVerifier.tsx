@@ -12,7 +12,7 @@ import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, PAYOUT_LOCAL_TOKENS, se
 import { postJson } from "@/lib/client/api";
 import { useNow } from "@/lib/client/use-clock";
 import { addressUrl, countdown, erc8004ScanUrl, formatToken, formatUnits, isTxHash, truncateMiddle } from "@/lib/format";
-import { repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
+import { ALTANA_REVOKE_DEMO, repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
 
 type CellTone = "ok" | "warn" | "bad" | "idle";
 
@@ -83,6 +83,29 @@ function ReceiptSummary({ line }: { line: BenchReceiptLine | null }) {
           <ArrowUpRight size={12} aria-hidden />
         </a>
       )}
+    </span>
+  );
+}
+
+/** The Altana revoke demo on a throwaway session key of the same wallet (src/lib/repo-refs.ts). */
+function RevokeDemo() {
+  const d = ALTANA_REVOKE_DEMO;
+  return (
+    <span className="grid gap-1 font-sans text-[14px]">
+      <span className="text-ink-2">
+        {d.date} · throwaway session ({d.policy}) ·{" "}
+        <ExtLink href={repoBlobUrl({ path: d.script, line: 1 })}>{d.script}</ExtLink>
+      </span>
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>Grant <TxRef hash={d.grantTx} compact /></span>
+        <span>Use <TxRef hash={d.useTx} compact /></span>
+        <span>Revoke <TxRef hash={d.revokeTx} compact /></span>
+      </span>
+      <ul className="grid gap-0.5 text-[13px] text-ink-2">
+        {d.refusals.map((r) => (
+          <li key={r}>✕ {r}</li>
+        ))}
+      </ul>
     </span>
   );
 }
@@ -296,13 +319,22 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
             <TxRef hash={altana?.grantTxHash} compact />
           </Row>
           <Row k="Revoke tx">
-            <TxRef hash={altana?.revokeTxHash} compact />
+            {altana?.revokeTxHash ? (
+              <TxRef hash={altana.revokeTxHash} compact />
+            ) : (
+              <span className="text-ink-2">Live session stays armed for tester payouts · revoke shown on a demo key below</span>
+            )}
           </Row>
           <Row k="Over-cap">
             <ProofRow proof={altana?.overCapProof ?? null} empty={waiting("No over-cap attempt recorded yet")} />
           </Row>
-          <Row k="Post-revoke">
-            <ProofRow proof={altana?.postRevokeProof ?? null} empty={altana?.status === "revoked" ? "Revoked · blocked-payment check not recorded yet" : waiting("Session not revoked yet")} />
+          {altana?.status === "revoked" && (
+            <Row k="Post-revoke">
+              <ProofRow proof={altana?.postRevokeProof ?? null} empty="Revoked · blocked-payment check not recorded yet" />
+            </Row>
+          )}
+          <Row k="Revoke demo">
+            <RevokeDemo />
           </Row>
         </Cell>
 

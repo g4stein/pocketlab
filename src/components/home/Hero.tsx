@@ -8,6 +8,29 @@ import { Illo } from "@/components/illos/Illo";
 import { useSystemStatus } from "@/components/status/StatusProvider";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID } from "@/lib/celo-config";
 
+/** Only claims a rail once it has settled on mainnet. */
+function SettlePills() {
+  const { status } = useSystemStatus();
+  return (
+    <ul className="pills" aria-label="Settlement rails">
+      <li className={status?.x402.configured ? "is-live" : ""}>
+        <span aria-hidden className={`dot ${status?.x402.configured ? "" : "opacity-40"}`} />
+        x402 · {status?.x402.assets?.length ? status.x402.assets.join(" · ") : "USD₮"}
+      </li>
+      <li className={status?.latestExternalPayout ? "is-live" : ""}>
+        <span aria-hidden className={`dot ${status?.latestExternalPayout ? "" : "opacity-40"}`} />
+        Tester payout · Altana session
+      </li>
+      {status?.latestTextileSwap && (
+        <li className="is-live">
+          <span aria-hidden className="dot" />
+          Textile FX
+        </li>
+      )}
+    </ul>
+  );
+}
+
 function LivePills() {
   const { status, loading } = useSystemStatus();
   const erc = status?.erc8004AgentId;
@@ -71,10 +94,7 @@ export function Hero() {
             <span className="flow-arrow" aria-hidden />
             <div className="flow-group">
               <p className="label">Settles</p>
-              <ul className="pills">
-                <li>x402 · USD₮</li>
-                <li>Textile FX</li>
-              </ul>
+              <SettlePills />
             </div>
           </div>
         </div>
