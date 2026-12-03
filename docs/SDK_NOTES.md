@@ -228,7 +228,7 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 
 ### Self Agent ID: Verified Agent Payments
 - [ ] An agent registered with Self Agent ID on mainnet. Submit the agentId; judges call `GET https://agent-api.self.xyz/api/agent/info/42220/<agentId>`.
-- [ ] ≥ 1 x402 payment through Celo's native facilitator. Submit the hash.
+- [x] ≥ 1 x402 payment through Celo's native facilitator. Submit the hash: `0x1e350083cc2cbea4ca6358b23e95b52876b32a8834a7a7ba957cd65ddced1c66` (§8).
 - [x] The service checks the human proof (`SelfAgentVerifier` or a registry read) **before** it serves, pays or limits an agent. **Link the `file:line`:**
   - `src/lib/self-gate.ts:97`: `SelfAgentVerifier.verify` on the raw body (mainnet registry, fresh proof, Self provider, replay protection)
   - `src/lib/self-gate.ts:124`: fail closed if no human nullifier is returned
@@ -298,6 +298,10 @@ All on Celo mainnet (42220). Agent wallet: `0xA52e666d71AE89a6656EE8b04b8Ee032D0
 | Altana session grant + Keystore registration | [`0x0febe313…f24c`](https://celoscan.io/tx/0x0febe313d84951d2527fbcd8f2b1a17c1c398db75de3eac51733f0cfbd28f24c), block 84411828 | no (§6.16) |
 | ERC-8004 identity (PocketLab) | **agentId 10232**, owner = agent wallet, [`0xbe7bda10…86c3`](https://celoscan.io/tx/0xbe7bda10e1045f3637012cc8be26bab8b619aaa93a5fd60d0a06f7f17ce786c3) | no (§6.16) |
 | **First tagged tx** (session key, 0.01 USD₮ to self) | [`0x19932063…88b2`](https://celoscan.io/tx/0x19932063b6148bcb822712fa4c59637971f6a096cbc3cc898f557844a74f88b2): `altana,celo_66e4368ef8c6`, sender = agent wallet | **yes** |
+| Fund demo dev agent `0x234d…5c4a` (0.03 USD₮, session key) | [`0x7e01011c…f0d9`](https://celoscan.io/tx/0x7e01011c037c2d84561054f12ae50782df5c4a1e6bc6db0f757b2bb8cda2f0d9) | **yes** |
+| **First x402 payment** via `api.x402.celo.org` (dev agent orders a QA case, 0.01 USD₮ → PayTo `0xA52e…ea4e`) | [`0x1e350083…1c66`](https://celoscan.io/tx/0x1e350083cc2cbea4ca6358b23e95b52876b32a8834a7a7ba957cd65ddced1c66), block 84414796. `POST /api/cases` → 201; receipt linked to the case by the settle hook | no (facilitator writes no tag yet; PayTo registration counts) |
+
+The demo dev agent is team-funded: its payments prove the flow, not independent traction.
 
 Session key (public half in `/projects/sandbox/.secrets/altana/session.json`):
 - expiry **2026-12-14 14:00 UTC**
