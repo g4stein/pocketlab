@@ -12,7 +12,8 @@ import { PAYOUT_LOCAL_TOKENS, TOKENS, type TokenSymbol } from "@/lib/celo-config
 import { postJson } from "@/lib/client/api";
 import { signAgentRequest } from "@/lib/client/self-tester";
 import { useCases } from "@/lib/client/use-cases";
-import { formatToken, isAddress, networkLabel, timecode, viewportLabel } from "@/lib/format";
+import { detectDevice, type DetectedDevice } from "@/lib/client/device";
+import { formatToken, isAddress, networkLabel, platformLabel, timecode, viewportLabel } from "@/lib/format";
 import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
 import { isRipioToken } from "@/lib/ripio";
 import { CLIP_EXT, MAX_CLIP_BYTES, MAX_MULTIPART_BYTES_ON_VERCEL, type ClipMime } from "@/lib/video";
@@ -82,10 +83,28 @@ const toApiError = (status: number, body: unknown): ApiError =>
 
 export function TesterDesk() {
   const { cases, loading } = useCases();
-  const bounties: BenchCase[] = [CALIBRATION_PREVIEW, ...cases.filter((c) => c.status === "open")];
-  const [selectedId, setSelectedId] = useState(CALIBRATION_PREVIEW.id);
-  const bounty = bounties.find((b) => b.id === selectedId) ?? CALIBRATION_PREVIEW;
+  // Live bounties first; the scripted sample is listed last and never counted as open.
+  const live: BenchCase[] = cases.filter((c) => c.status === "open");
+  const bounties: BenchCase[] = [...live, CALIBRATION_PREVIEW];
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const bounty = bounties.find((b) => b.id === selectedId) ?? live[0] ?? CALIBRATION_PREVIEW;
   const isPreview = bounty.source === "preview";
+  const [device, setDevice] = useState<DetectedDevice | null>(null);
+  useEffect(() => {
+    let alive = true;
+    detectDevice().then((d) => alive && setDevice(d));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // A live run must come from a phone that matches the bounty's platform.
+  const deviceProblem: string | null = isPreview || !device
+    ? null
+    : !device.isPhone
+      ? `This looks like ${device.label}. Open this page on your phone: PocketLab pays only for runs recorded on a real phone.`
+      : bounty.device.platform !== "any" && device.platform !== bounty.device.platform
+        ? `This bounty needs ${platformLabel(bounty.device.platform)}; you are on ${platformLabel(device.platform ?? "any")}.`
+        : null;
 
   const [clip, setClip] = useState<{ url: string; name: string; size: number; file: File } | null>(null);
   const [clipError, setClipError] = useState<string | null>(null);
@@ -140,7 +159,10 @@ export function TesterDesk() {
   const qs = quote && quote.token === token ? quote.state : null;
   const maxT = duration ?? 60;
   const addressOk = isAddress(payoutAddress);
-  const canSubmit = Boolean(clip) && (outcome === "pass" || failLabel.trim().length > 0) && (isPreview || (addressOk && identity.verified));
+  const canSubmit =
+    Boolean(clip) &&
+    (outcome === "pass" || failLabel.trim().length > 0) &&
+    (isPreview || (addressOk && identity.verified && duration !== null && Boolean(device) && !deviceProblem));
 
   async function submit() {
     if (!canSubmit) return;
@@ -151,13 +173,13 @@ export function TesterDesk() {
           ["Bounty", bounty.title.replace("[CALIBRATION PREVIEW] ", "")],
           ["Clip", `${clip?.name} · ${duration ? timecode(duration) : "—"}`],
           ["Outcome", outcome === "bug" ? `Bug found @ ${timecode(failAt)} · ${failLabel.trim()}` : "Passed"],
-          ["Payout", `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? "" : ` to ${TOKENS[token].displaySymbol} via Textile FX`}`],
-          ["Mainnet tx", "Awaiting mainnet tx"],
+          ["Payout", `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? "" : ` to ${TOKENS[token].displaySymbol} via Textile FX`} (sample, not paid)`],
+          ["Mainnet tx", "None · sample run, nothing is paid"],
         ],
       });
       return;
     }
-    if (!clip || !identity.agent) return;
+    if (!clip || !identity.agent || !device || deviceProblem || duration === null) return;
     const agent = identity.agent;
     setSlip(null);
     try {
@@ -169,9 +191,13 @@ export function TesterDesk() {
         jobId: bounty.id,
         verdict: outcome === "pass" ? "pass" : "fail",
         ...(outcome === "bug" ? { failure: { atSec: Math.round(failAt * 10) / 10, label: failLabel.trim() } } : {}),
-        durationSec: Math.max(0.1, Math.round((duration ?? 0) * 10) / 10),
-        device: navigator.userAgent.slice(0, 100),
-        platform: /iPhone|iPad/.test(navigator.userAgent) ? "ios" : "android",
+        durationSec: Math.max(0.1, Math.round(duration * 10) / 10),
+        device: {
+          platform: device.platform ?? "android",
+          model: device.model?.slice(0, 100),
+          osVersion: device.osVersion?.slice(0, 50),
+          browser: device.browser?.slice(0, 100),
+        },
         payoutAddress,
         payoutToken: token,
         mimeType: mime,
@@ -240,7 +266,7 @@ export function TesterDesk() {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="grid min-w-0 content-start gap-6">
-          <Step n="1" title="Open QA bounties" aside={<span className="label">{loading ? "loading…" : `${bounties.length} open`}</span>}>
+          <Step n="1" title="Open QA bounties" aside={<span className="label">{loading ? "loading…" : `${live.length} open`}</span>}>
             <ul role="radiogroup" aria-label="Open bounties" className="grid gap-3">
               {bounties.map((b) => {
                 const active = b.id === bounty.id;
@@ -263,7 +289,7 @@ export function TesterDesk() {
                         <span className="score shrink-0 text-[20px]!">{formatToken(b.rewardUsdt)}</span>
                       </span>
                       <span className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
-                        {b.device.platform} · {viewportLabel(b.device.viewport)} · {networkLabel(b.device.network)}
+                        Target: {platformLabel(b.device.platform)} · {viewportLabel(b.device.viewport)} · {networkLabel(b.device.network)}
                         <SourceBadge source={b.source} fundedOnchain={b.fundedOnchain} />
                       </span>
                     </button>
@@ -302,11 +328,22 @@ export function TesterDesk() {
                     controls
                     preload="metadata"
                     onLoadedMetadata={(e) => {
-                      const d = e.currentTarget.duration;
-                      if (Number.isFinite(d)) {
+                      const v = e.currentTarget;
+                      const apply = (d: number) => {
                         setDuration(d);
                         setFailAt((f) => Math.min(f, d));
-                      }
+                      };
+                      if (Number.isFinite(v.duration)) return apply(v.duration);
+                      // Chrome's MediaRecorder WebM has no duration in its header (Infinity):
+                      // seek past the end so the browser computes it, then rewind.
+                      const onChange = () => {
+                        if (!Number.isFinite(v.duration)) return;
+                        v.removeEventListener("durationchange", onChange);
+                        apply(v.duration);
+                        v.currentTime = 0;
+                      };
+                      v.addEventListener("durationchange", onChange);
+                      v.currentTime = Number.MAX_SAFE_INTEGER;
                     }}
                     className="max-h-64 w-auto rounded-xl border border-line bg-black"
                   />
@@ -321,7 +358,7 @@ export function TesterDesk() {
                     <Upload size={20} />
                   </span>
                   <span className="text-[17px] font-medium">Tap to add a screen recording</span>
-                  <span className="text-[13px] text-ink-3">MP4 or WebM, up to {MAX_CLIP_MB} MB. It stays on this phone; your tester agent uploads it.</span>
+                  <span className="text-[13px] text-ink-3">MP4 or WebM, up to {MAX_CLIP_MB} MB. It uploads only when you submit.</span>
                 </>
               )}
             </label>
@@ -432,11 +469,25 @@ export function TesterDesk() {
             <button type="button" onClick={submit} disabled={!canSubmit || Boolean(busy)} className="btn h-14! w-full text-[16px]!">
               {busy ?? (isPreview ? "Submit · preview receipt" : "Submit recording")}
             </button>
-            {!canSubmit && (
-              <p className="text-center text-[13px] text-ink-3">
-                {!clip ? "Add a recording to continue." : outcome === "bug" && !failLabel.trim() ? "Describe what broke." : !addressOk && !isPreview ? "Add a valid payout address." : "Verify your tester ID with Self (step 2)."}
+            {deviceProblem && (
+              <p role="alert" className="rounded-xl border border-warn/40 bg-bg-2 p-3 text-center text-[14px] text-warn">
+                {deviceProblem}
               </p>
             )}
+            {!canSubmit && !deviceProblem && (
+              <p className="text-center text-[13px] text-ink-3">
+                {!clip
+                  ? "Add a recording to continue."
+                  : !isPreview && duration === null
+                    ? "Reading the clip length…"
+                    : outcome === "bug" && !failLabel.trim()
+                      ? "Describe what broke."
+                      : !addressOk && !isPreview
+                        ? "Add a valid payout address."
+                        : "Verify your tester ID with Self (step 2)."}
+              </p>
+            )}
+            {device && !isPreview && !deviceProblem && <p className="text-center text-[12px] text-ink-3">Recorded on {device.label}</p>}
             {slip?.kind === "error" && <ApiNotice error={slip.error} />}
             {slip?.kind === "done" && (
               <div role="status" className="card swap p-5">
@@ -462,7 +513,7 @@ export function TesterDesk() {
             {slip?.kind === "preview" && (
               <div role="status" className="card swap p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">Payout receipt</span>
+                  <span className="font-medium">Sample receipt · nothing is paid</span>
                   <SourceBadge source="preview" fundedOnchain={false} />
                 </div>
                 <dl className="mt-4 grid gap-2 text-[14px]">

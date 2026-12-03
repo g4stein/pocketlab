@@ -16,7 +16,7 @@ export const PREVIEW_TIMELINE = {
   run2: { durationSec: 7.2, passAtSec: 6.1 },
 } as const;
 
-const device = { platform: "android", viewport: "360x800", network: "3g", model: "Android · 360×800" } as const;
+const device = { platform: "android", viewport: "360x800", network: "5g", model: "Android · 360×800" } as const;
 const tester = { selfAgentId: null, humanNullifier: null };
 
 export const CALIBRATION_PREVIEW: BenchCase = {

@@ -74,7 +74,7 @@ export async function GET(req: Request) {
           url: `${origin}/api/x402/orders`,
           description: "Commission a real-device test (or a post-fix retest of an existing case).",
           body: {
-            new: { releaseUrl: "https://…", task: "string ≤ 500", platform: "android|ios|any", targetDevice: { viewport: "360x800", network: "3g" }, requesterName: "optional" },
+            new: { releaseUrl: "https://…", task: "string ≤ 500", platform: "android|ios|any", targetDevice: { viewport: "360x800", network: "5g" }, requesterName: "optional" },
             retest: { retestOfCaseId: "case_…" },
           },
           accepts: accepts(x402.prices.orderAtomic),

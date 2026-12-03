@@ -8,7 +8,7 @@ import { useSystemStatus } from "@/components/status/StatusProvider";
 import { SourceBadge } from "@/components/ui";
 import type { BenchCase, BenchRun } from "@/lib/bench-model";
 import { useCases } from "@/lib/client/use-cases";
-import { formatToken, networkLabel, timecode, viewportLabel } from "@/lib/format";
+import { formatToken, networkLabel, platformLabel, timecode, viewportLabel } from "@/lib/format";
 import { CALIBRATION_PREVIEW, PREVIEW_CASE_ID } from "@/lib/preview-fixture";
 
 import { Guardrails } from "./Guardrails";
@@ -90,7 +90,7 @@ export function BenchStory() {
               ["Developer", selected.requesterName ?? "—"],
               ["Release URL", selected.releaseUrl],
               ["Task", selected.task],
-              ["Device", `${selected.device.platform} · ${viewportLabel(selected.device.viewport)} · ${networkLabel(selected.device.network)}`],
+              ["Target device", `${platformLabel(selected.device.platform)} · ${viewportLabel(selected.device.viewport)} · ${networkLabel(selected.device.network)}`],
               ["Reward", formatToken(selected.rewardUsdt)],
             ].map(([k, v]) => (
               <div key={k} className="min-w-0">

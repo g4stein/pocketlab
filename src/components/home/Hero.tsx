@@ -44,7 +44,7 @@ export function Hero() {
         </h1>
         <div className="hero-row">
           <p className="lede">
-            A developer agent pays over x402 for one task on one release. A Self-verified person runs it on a real Android phone and records the screen. After the fix, the same
+            A developer agent pays over x402 for one task on one release. A Self-verified person runs it on a real phone (Android or iPhone) and records the screen. After the fix, the same
             person retests, and you watch both runs side by side.
           </p>
           <div className="ctas">

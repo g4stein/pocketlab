@@ -2,7 +2,7 @@ import { HEADERS } from "@selfxyz/agent-sdk";
 
 import { apiError, badRequest, json } from "@/lib/server/api";
 import { blobConfigured, isOwnBlobClipUrl, saveClip, sha256Hex, verifyRemoteClip } from "@/lib/server/clip-storage";
-import { checkJob, parseManifest, recordSubmission, type Manifest } from "@/lib/server/submissions";
+import { checkJob, checkPlatform, parseManifest, recordSubmission, type Manifest } from "@/lib/server/submissions";
 import { gateErrorBody, nullifierPrefix, toPublicLog, verifyTesterAgentForJob, type GateResult } from "@/lib/self-gate";
 import { getStore } from "@/lib/store";
 import { clipMatchesDeclared, MAX_CLIP_BYTES, type ClipMime } from "@/lib/video";
@@ -45,6 +45,8 @@ async function gate(req: Request, manifest: Manifest, signedBody: string): Promi
   const db = await getStore().read();
   const job = checkJob(db, manifest.jobId);
   if (!job.ok) return apiError(job.status, { code: job.status === 404 ? "NOT_FOUND" : "CONFLICT", message: job.message });
+  const platform = checkPlatform(db, manifest);
+  if (!platform.ok) return badRequest(platform.message);
   const r = await verifyTesterAgentForJob(req, manifest.jobId, job.isRetest, { signedBody });
   return r.ok ? r : json(gateErrorBody(r), r.status);
 }

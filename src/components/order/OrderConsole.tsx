@@ -21,9 +21,10 @@ const VIEWPORTS = [
 ] as const;
 
 const NETWORKS: { value: NetworkProfile; label: string }[] = [
-  { value: "3g", label: "3G" },
+  { value: "5g", label: "5G" },
   { value: "4g", label: "4G" },
   { value: "wifi", label: "Wi-Fi" },
+  { value: "3g", label: "3G" },
 ];
 
 type Viewport = (typeof VIEWPORTS)[number]["value"];
@@ -105,7 +106,7 @@ export function OrderConsole() {
   const [releaseUrl, setReleaseUrl] = useState("");
   const [task, setTask] = useState("");
   const [viewport, setViewport] = useState<Viewport>("360x800");
-  const [network, setNetwork] = useState<NetworkProfile>("3g");
+  const [network, setNetwork] = useState<NetworkProfile>("5g");
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<ApiError | null>(null);
@@ -129,7 +130,10 @@ export function OrderConsole() {
   const headroom = capRow ? BigInt(capRow.limit) - BigInt(altana?.spentTodayUsdt ?? "0") : null;
   // The tester reward is the order's x402 price (the settled amount), so there is no separate reward input.
   const configuredPrice = status?.x402.orderPriceAtomic;
-  const rewardAtomic = configuredPrice && configuredPrice !== "0" ? configuredPrice : usdToAtomic(2);
+  // Never show or sign a guessed price: until the live price loads there is none. Dev mode keeps a 2 USD₮ default.
+  const livePrice = configuredPrice && configuredPrice !== "0" ? configuredPrice : null;
+  const rewardAtomic = livePrice ?? (devMode ? usdToAtomic(2) : "0");
+  const priceReady = Boolean(livePrice) || devMode;
   const x402Ready = Boolean(status?.x402.configured);
 
   /** POST the order to the x402 endpoint unpaid: a 402 carries the terms; 503 means the seller is not configured. */
@@ -156,6 +160,7 @@ export function OrderConsole() {
     setTerms(null);
     setPaidTx(null);
     if (!valid) return;
+    if (buyer && !priceReady) return;
     setBusy(true);
     if (!devMode && buyer && x402Ready) {
       // Pay the x402 order from the connected wallet (it signs; the facilitator settles).
@@ -273,8 +278,8 @@ export function OrderConsole() {
                   />
                 </div>
                 <div className="grid gap-2">
-                  <span className="label">Network profile</span>
-                  <Segmented label="Network profile" value={network} onChange={setNetwork} options={NETWORKS} />
+                  <span className="label">Target network</span>
+                  <Segmented label="Target network" value={network} onChange={setNetwork} options={NETWORKS} />
                 </div>
               </div>
             </Part>
@@ -283,7 +288,7 @@ export function OrderConsole() {
           <div className="min-w-0 lg:col-span-2">
           <Part no="B" title="Price and session budget">
             <dl className="grid grid-cols-2 gap-4">
-              <KeyValue k="x402 price · tester reward">{loading ? LOADING : formatToken(rewardAtomic)}</KeyValue>
+              <KeyValue k="x402 price · tester reward">{loading || !priceReady ? LOADING : formatToken(rewardAtomic)}</KeyValue>
               <KeyValue k="Session headroom">
                 {loading ? LOADING : headroom !== null ? `${formatUnits(headroom < BigInt(0) ? BigInt(0) : headroom, 6)} USD₮` : "No session"}
               </KeyValue>
@@ -293,8 +298,8 @@ export function OrderConsole() {
             <p className="text-[13px] text-ink-2">
               One fixed price per run, set by the deployment (X402_ORDER_PRICE_ATOMIC). The full settled amount is the tester&apos;s reward, paid when you accept the run.
             </p>
-            <button type="submit" className="btn w-full" disabled={busy}>
-              {busy ? (buyer && !devMode ? "Confirm in your wallet…" : "Commissioning…") : devMode ? "Store unfunded dev case" : buyer ? `Pay ${formatUnits(rewardAtomic, 6)} and commission the test` : "Show x402 terms (connect a wallet to pay)"}
+            <button type="submit" className="btn w-full" disabled={busy || (Boolean(buyer) && !priceReady)}>
+              {busy ? (buyer && !devMode ? "Confirm in your wallet…" : "Commissioning…") : devMode ? "Store unfunded dev case" : buyer ? (priceReady ? `Pay ${formatUnits(rewardAtomic, 6)} and commission the test` : "Loading the price…") : "Show x402 terms (connect a wallet to pay)"}
               <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
             </button>
             <p className="text-[13px] text-ink-2">
@@ -344,22 +349,13 @@ export function OrderConsole() {
           <div className="grid grid-cols-[minmax(0,1fr)] gap-4 p-5 sm:p-6">
             <p className="text-[15px] text-ink-2">Re-hire the same Self-verified tester on the same device profile after you ship the fix. One click per case with a Run #01.</p>
             <ul className="grid grid-cols-[minmax(0,1fr)] divide-y divide-line rounded-xl border border-line">
-              <li className="flex min-w-0 flex-wrap items-center justify-between gap-3 p-4">
-                <div className="min-w-0">
-                  <div className="truncate font-medium">Calibration preview</div>
-                  <div className="text-[13px] text-ink-3">Scripted sample · cannot be ordered</div>
-                </div>
-                <button type="button" className="btn ghost btn-sm" disabled>
-                  Preview only
-                </button>
-              </li>
               {retestable.length === 0 && <li className="p-4 text-[14px] text-ink-3">No live case has a Run #01 capture yet.</li>}
               {retestable.map((c) => {
                 const n = retestNotice[c.id];
                 return (
                   <li key={c.id} className="grid gap-2 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 basis-48">
                         <div className="truncate font-medium">{c.title}</div>
                         <div className="text-[13px] text-ink-3">
                           {c.before?.label} · {c.before?.verdict ?? "in review"}

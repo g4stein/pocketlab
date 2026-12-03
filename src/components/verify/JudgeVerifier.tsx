@@ -197,7 +197,7 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
     `curl -s ${origin}/api/system/status`,
     `curl -s ${origin}/api/cases`,
     `curl -s ${origin}/api/agent-card.json`,
-    `curl -si -X POST ${origin}/api/x402/orders -H 'content-type: application/json' -d '{"releaseUrl":"https://example.com","task":"Open the home page","targetDevice":{"viewport":"360x800","network":"3g"}}'`,
+    `curl -si -X POST ${origin}/api/x402/orders -H 'content-type: application/json' -d '{"releaseUrl":"https://example.com","task":"Open the home page","targetDevice":{"viewport":"360x800","network":"5g"}}'`,
     `curl -s -X POST ${origin}/api/verify-tag -H 'content-type: application/json' -d '{"hash":"0x<celo-tx-hash>"}'`,
     `curl -s -X POST ${origin}/api/self/test-gate`,
     `curl -s ${origin}/api/self/test-gate`,

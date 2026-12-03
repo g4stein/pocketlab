@@ -69,6 +69,20 @@ export function checkJob(db: Database, jobId: string): JobCheck {
   return { ok: true, isRetest: Boolean(c.retestOfCaseId) };
 }
 
+/**
+ * A run must be recorded on the platform the buyer ordered ("any" accepts both).
+ * The platform comes from the signed manifest: the device object, else the
+ * top-level `platform`. A manifest that names neither is accepted as before.
+ */
+export function checkPlatform(db: Database, m: Manifest): { ok: true } | { ok: false; message: string } {
+  const c = db.cases.find((x) => x.id === m.jobId);
+  if (!c || c.platform === "any") return { ok: true };
+  const reported = typeof m.device === "string" ? m.platform : m.device.platform;
+  if (!reported || reported === c.platform) return { ok: true };
+  const name = (p: string) => (p === "ios" ? "an iPhone" : "an Android phone");
+  return { ok: false, message: `This job needs ${name(c.platform)}; the recording came from ${name(reported)}.` };
+}
+
 /** Writes the run + submission for a gate-approved tester. Returns null if this human already submitted. */
 export function recordSubmission(db: Database, m: Manifest, tester: VerifiedTester, clipUrl: string): { run: TestRun; submission: Submission } | { conflict: string } {
   const c = db.cases.find((x) => x.id === m.jobId);
