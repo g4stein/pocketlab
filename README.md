@@ -113,11 +113,16 @@ Every entry below is filled only after the funded wallet produces a real, verifi
 
 | Proof | Value |
 |---|---|
-| Altana session grant tx | Pending (re-grant). The first grant [`0xef48…5f3e`](https://celoscan.io/tx/0xef481c2ae78d0436fd9ee9d843326f5e9a06078a5141af2c500913a497f25f3e) succeeded, but its session key was not saved, so it is unused and expires 2026-12-15 |
+| Altana session grant tx | Live session [`0x876f…dbba`](https://celoscan.io/tx/0x876f1911ccdd4967acd0f4c3980a6e02db2d57333248107f6ef8b6956d87dbba): keyId `0x2ae6…95c6`, expires 2026-12-15 19:45 UTC. The first grant [`0xef48…5f3e`](https://celoscan.io/tx/0xef481c2ae78d0436fd9ee9d843326f5e9a06078a5141af2c500913a497f25f3e) is unused (its session key was not saved) |
 | ERC-8004 agentId | [`10203`](https://www.8004scan.io/agents/celo/10203), owned by `0xC5635c2803c775eC65D61c6d86B2efF8B2b898bA`; registration tx [`0xf508…eefe`](https://celoscan.io/tx/0xf508cea64db0d2fdd2a6fabec52b1cc2d7e0b80b170e64963b83ef82b58beefe) |
-| Self Sybil demo run (200 / 403 / 429) | Pending funding |
-| x402 settlement tx | Pending funding |
-| Textile FX payout tx | Pending funding |
+| Self Agent ID | [`252`](https://agent-api.self.xyz/api/agent/info/42220/252) (`SELF_AGENT_ID`); same-human second agent `254`; production tester agent `256` |
+| Self Sybil demo run (200 / 403 / 429) | Run 2026-12-03 on production with `npm run self:demo -- --url https://pocketlab-eight.vercel.app --job gate-demo-1203`: #252 → 200, unsigned → 403 `UNVERIFIED_AGENT`, #254 (same human) → 429 `SYBIL_SHARED_HUMAN_LIMIT_EXCEEDED`. Live log: `GET /api/self/test-gate` |
+| x402 settlement tx (order) | [`0x4522…8b3f`](https://celoscan.io/tx/0x45223bfc98e1e12704aa27f376cfaa5b86d78f772a8f3ed4ad6dba76de208b3f): 0.01 USD₮ → PayTo, order `case_de660f6d…` |
+| x402 settlement tx (unlock) | [`0x30df…4b36`](https://celoscan.io/tx/0x30df02167e239e0775a90624677ed7d82b1c2a489169b4e2445b2e258b6f4b36): 0.01 USD₮ → PayTo |
+| Tester payout tx (USD₮, Altana session) | [`0x286c…f21d`](https://celoscan.io/tx/0x286cb731fb957234cb9b1fe0e178840b23b51765a7d0ec660a270bb26367f21d): 0.01 USD₮ → tester `0x610c…0C12` after the buyer accepted a real 17.1 s phone recording (Self #256, pass). Tagged `altana,celo_66e4368ef8c6`, `verifyTx` sender = agent wallet |
+| Textile FX payout tx | Pending (needs ≥ 1 USD₮ per swap: Textile's corridor minimum) |
+
+The 2026-12-03 round trip was team-funded (test buyer `0x234d…5c4a`), so it proves the flow and is not counted as independent-user traction.
 
 ## License
 
