@@ -119,6 +119,11 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
   const [lastTx, setLastTx] = useState<string | null>(null);
   const run = c.after ?? c.before;
   const submitted = Boolean(run?.verdict);
+  // State that survives a reload, read from the case's own mainnet receipts.
+  const runTag = run?.label ? ` · ${run.label}` : "";
+  const unlockedOnchain = c.receipts.some((r) => r.step === `X402 · UNLOCK${runTag}` && r.txHash);
+  const paidReceipt = c.receipts.find((r) => r.step === `PAYOUT${runTag}` && r.txHash);
+  const closed = c.status === "accepted" || c.status === "paid";
 
   async function unlock() {
     setBusy("unlock");
@@ -186,10 +191,14 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
         <div className="flex flex-wrap gap-2">
           {submitted && !report && (
             <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={unlock}>
-              {busy === "unlock" ? "Unlocking…" : `Unlock report · ${formatUnits(unlockPriceAtomic, 6)}`}
+              {busy === "unlock"
+                ? "Unlocking…"
+                : unlockedOnchain || closed
+                  ? "View report · free"
+                  : `Unlock report · ${formatUnits(unlockPriceAtomic, 6)}`}
             </button>
           )}
-          {report && !payout && c.status !== "paid" && (
+          {report && !payout && !closed && (
             <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={accept}>
               {busy === "accept" ? "Paying tester…" : "Accept & pay tester"}
             </button>
@@ -234,6 +243,12 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
           )}
           {payout.error && <span className="text-fail">{payout.error.message}</span>}
         </div>
+      )}
+
+      {!payout && paidReceipt?.txHash && (
+        <span className="text-[13px] text-ink-2">
+          Tester paid{paidReceipt.amount ? ` ${formatUnits(paidReceipt.amount, 6)} ${paidReceipt.token === "USDT" || !paidReceipt.token ? "USD₮" : paidReceipt.token}` : ""} <TxRef hash={paidReceipt.txHash} compact />
+        </span>
       )}
 
       {lastTx && (

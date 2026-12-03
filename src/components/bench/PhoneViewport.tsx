@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import type { BenchRun } from "@/lib/bench-model";
-import { networkLabel, timecode, truncateMiddle, viewportLabel } from "@/lib/format";
+import { networkLabel, platformLabel, timecode, truncateMiddle, viewportLabel } from "@/lib/format";
 
 import { CheckoutReplay, type ReplayVariant } from "./CheckoutReplay";
 import { Filmstrip } from "./Filmstrip";
@@ -48,11 +48,12 @@ function Readout({ run, tone, reached, isPreview }: { run: BenchRun; tone: "fail
   const at = run.failure?.atSec ?? run.passAtSec;
   const color = tone === "fail" ? "var(--b-fail)" : "var(--b-accent)";
   const rows: [string, string][] = [
-    ["Device", `${run.device.platform} · ${viewportLabel(run.device.viewport)}`],
-    ["Network", networkLabel(run.device.network)],
+    ["Target device", `${platformLabel(run.device.platform)} · ${viewportLabel(run.device.viewport)}`],
+    ["Target network", networkLabel(run.device.network)],
+    ...(run.device.model ? ([["Recorded on", run.device.model]] as [string, string][]) : []),
     ["Tester agentId", run.tester.selfAgentId ?? (isPreview ? "Preview" : "—")],
     ["Human nullifier", run.tester.humanNullifier ? truncateMiddle(run.tester.humanNullifier, 6, 4) : isPreview ? "Preview" : "—"],
-    ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : run.locked ? "private to the buyer" : "scripted replay"}`],
+    ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : run.locked ? "unlisted until the buyer unlocks it" : "scripted replay"}`],
   ];
   return (
     <dl className="hidden min-w-0 flex-1 flex-col gap-3 xl:flex">
@@ -162,7 +163,7 @@ export function PhoneViewport({
                 <CheckoutReplay variant={replay} t={local} />
               ) : (
                 <div className="flex h-full items-center justify-center bg-band-2 p-3 text-center text-[13px] text-band-ink-2">
-                  {run?.locked ? "Recording private · only the paying buyer can unlock it over x402" : emptyText}
+                  {run?.locked ? "Recording unlisted · the paying buyer unlocks it over x402" : emptyText}
                 </div>
               )}
             </div>

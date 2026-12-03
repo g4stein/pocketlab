@@ -24,7 +24,7 @@ const ROLES = [
     title: "Record the run, get paid in your currency",
     href: "/tester",
     cta: "Open the tester desk",
-    body: "Pick an open bounty, record your screen on a real Android phone and mark where it broke. Self Agent ID proves you are one person, and the payout lands in USD₮ or a local stablecoin through Textile FX.",
+    body: "Pick an open bounty, record your screen on a real phone (Android or iPhone) and mark where it broke. Self Agent ID proves you are one person, and the payout lands in USD₮ or a local stablecoin through Textile FX.",
     Art: TesterIllo,
     art: "Isometric: a phone records its screen and uploads, and a coin appears on the payout tray.",
   },

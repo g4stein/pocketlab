@@ -17,8 +17,26 @@ function deviceFor(c: QACase): BenchDevice {
   return {
     platform: c.platform,
     viewport: c.targetDevice?.viewport ?? "360x800",
-    network: (c.targetDevice?.network ?? "3g") as NetworkProfile,
+    network: (c.targetDevice?.network ?? "5g") as NetworkProfile,
   };
+}
+
+/**
+ * What the tester's phone reported, as one readable line ("Pixel 8 · Android 14 · Chrome 131").
+ * Older submissions stored a raw user-agent string as the model; summarise those instead of
+ * showing "Mozilla/5.0 (…".
+ */
+export function recordedOn(d: { platform: string; model?: string; osVersion?: string; browser?: string }): string | undefined {
+  const model = d.model?.trim();
+  if (model && /^Mozilla\//.test(model)) {
+    const android = model.match(/Android (\d+(?:\.\d+)?)/)?.[0];
+    const ios = model.match(/OS (\d+(?:_\d+)*) like Mac OS X/)?.[1];
+    const os = android ?? (ios ? `iOS ${ios.replace(/_/g, ".")}` : undefined);
+    const browser = model.match(/(?:CriOS|Chrome)\/(\d+)/)?.[1];
+    return [d.platform === "ios" ? "iPhone" : "Android phone", os, browser ? `Chrome ${browser}` : undefined].filter(Boolean).join(" · ");
+  }
+  const parts = [model, d.osVersion, d.browser].filter((x): x is string => Boolean(x && x.trim()));
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 /** Only https clips (or same-origin paths) are rendered in a <video>. */
@@ -76,7 +94,7 @@ function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: 
     device: {
       ...base,
       platform: sub?.device.platform ?? base.platform,
-      model: sub?.device.model,
+      model: sub ? recordedOn(sub.device) : undefined,
     },
     tester: { selfAgentId: run.selfAgentId, humanNullifier: run.humanNullifier },
   };

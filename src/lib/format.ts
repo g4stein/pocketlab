@@ -75,3 +75,7 @@ export function viewportLabel(viewport: string): string {
 export function networkLabel(network: string): string {
   return network === "wifi" ? "WI-FI" : network.toUpperCase();
 }
+
+export function platformLabel(platform: string): string {
+  return platform === "ios" ? "iPhone" : platform === "android" ? "Android" : "Any phone";
+}
