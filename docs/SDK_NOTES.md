@@ -229,7 +229,12 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 ### Self Agent ID: Verified Agent Payments
 - [ ] An agent registered with Self Agent ID on mainnet. Submit the agentId; judges call `GET https://agent-api.self.xyz/api/agent/info/42220/<agentId>`.
 - [ ] ≥ 1 x402 payment through Celo's native facilitator. Submit the hash.
-- [ ] The service checks the human proof (`SelfAgentVerifier` or a registry read) **before** it serves, pays or limits an agent. **Link the `file:line`.**
+- [x] The service checks the human proof (`SelfAgentVerifier` or a registry read) **before** it serves, pays or limits an agent. **Link the `file:line`:**
+  - `src/lib/self-gate.ts:97`: `SelfAgentVerifier.verify` on the raw body (mainnet registry, fresh proof, Self provider, replay protection)
+  - `src/lib/self-gate.ts:124`: fail closed if no human nullifier is returned
+  - `src/lib/self-gate.ts:230-234`: per-human limit, one active first attempt per nullifier per case, across all of that human's agents
+  - `src/app/api/cases/[caseId]/claim/route.ts`: the endpoint that calls it
+  - Tested 2026-12-03 against `next start` with agent #252: unsigned → 401, unregistered agent → 401, tampered body → 401, verified → 201, same human again → 409, exact replay → 401. The two-agents-one-human case shares the same code path but needs a second registered agent to demo.
 - [ ] The demo shows a verified agent paying or getting paid and an **unverified agent turned away**. With a per-person limit, **two agents from the same person share one limit** (our 1-first-attempt-reward-per-nullifier rule).
 - [ ] ERC-8004 identity.
 - [ ] A public X post with what we built, a demo clip and the repo link, tagging @selfxyz and @Celo.
