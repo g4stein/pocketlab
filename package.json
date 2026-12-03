@@ -21,6 +21,7 @@
     "altana:recover": "tsx --conditions=react-server scripts/altana-recover.ts",
     "altana:revoke": "tsx --conditions=react-server scripts/altana-revoke.ts",
     "altana:overcap": "tsx --conditions=react-server scripts/altana-overcap.ts",
+    "altana:demo-revoke": "tsx --conditions=react-server scripts/altana-demo-revoke.ts",
     "textile:payout": "tsx --conditions=react-server scripts/textile-payout.ts",
     "test": "tsx --conditions=react-server --import ./tests/helpers/test-env.ts --test \"tests/**/*.test.ts\""
   },
