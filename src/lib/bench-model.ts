@@ -19,9 +19,16 @@ export interface BenchDevice {
   model?: string;
 }
 
+/**
+ * What the PUBLIC bench says about a tester: facts, never identifiers. A Self
+ * agent id maps to its human nullifier on the public registry, so publishing
+ * either one lets anyone link the tester across every app they use.
+ */
 export interface BenchTester {
-  selfAgentId: string | null;
-  humanNullifier: string | null;
+  /** The run was submitted by a Self-registered agent with a human proof. */
+  verifiedHuman: boolean;
+  /** Retest only: the same person (same Self nullifier) as Run #01. Null on a first attempt. */
+  sameHumanAsRun01: boolean | null;
 }
 
 export interface BenchRun {
@@ -290,11 +297,15 @@ export interface SybilLogPublic {
   jobId: string | null;
   agentAddress: string | null;
   selfAgentId: string | null;
-  /** First characters of the human nullifier, e.g. "1234567890…". Never the full value. */
-  nullifierPrefix: string | null;
-  /** For a 429: the agent that already holds this human's first-attempt slot. */
+  /** Always null in public responses: a nullifier identifies the person across every app. Kept for older clients. */
+  nullifierPrefix: null;
+  /** For a 429: another agent of the same person already holds this job's first-attempt slot. */
+  sharedHumanWithEarlierAgent: boolean;
+  /** That agent's id and address: only on PocketLab's own demo job. */
   priorSelfAgentId: string | null;
   priorAgentAddress: string | null;
+  /** True when agent ids and addresses were removed (every job except the public demo job). */
+  redacted: boolean;
   reason: string | null;
   codeRef: string;
 }
@@ -304,7 +315,8 @@ export interface GateResponse {
   decision: "allowed";
   jobId: string;
   isRetest: boolean;
-  agent: { address: string; selfAgentId: string; nullifierPrefix: string; agentCountForHuman: string };
+  /** The signer's own agent (returned to the signer only). */
+  agent: { address: string; selfAgentId: string; agentCountForHuman: string };
   gate: SybilLogPublic;
 }
 

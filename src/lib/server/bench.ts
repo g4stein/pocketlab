@@ -74,7 +74,7 @@ export function isPubliclyVisible(c: QACase, opts: BenchViewOptions = {}): boole
   return Boolean(opts.unpaidUnlocked) && !c.fundingReceiptId;
 }
 
-function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: BenchViewOptions): BenchRun {
+function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: BenchViewOptions, firstRun?: TestRun): BenchRun {
   const sub = db.submissions
     .filter((s) => s.runId === run.id)
     .sort(byCreatedAt)
@@ -96,7 +96,10 @@ function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: 
       platform: sub?.device.platform ?? base.platform,
       model: sub ? recordedOn(sub.device) : undefined,
     },
-    tester: { selfAgentId: run.selfAgentId, humanNullifier: run.humanNullifier },
+    tester: {
+      verifiedHuman: Boolean(run.selfAgentId && run.humanNullifier),
+      sameHumanAsRun01: run.kind === "retest" && firstRun ? run.humanNullifier === firstRun.humanNullifier : null,
+    },
   };
 }
 
@@ -194,7 +197,7 @@ export function listBenchCases(db: Database, opts: BenchViewOptions = {}): Bench
         rewardUsdt: retest?.rewardUsdt ?? c.rewardUsdt,
         status: retest?.status ?? c.status,
         before: firstRun ? toBenchRun(db, c, firstRun, "RUN #01", opts) : null,
-        after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02", opts) : null,
+        after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02", opts, firstRun) : null,
         receipts: revoke ? [...caseReceipts, toReceiptLine(revoke)] : caseReceipts,
         createdAt: c.createdAt,
       };

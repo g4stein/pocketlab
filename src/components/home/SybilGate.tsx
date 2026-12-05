@@ -141,10 +141,14 @@ export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybi
               <dd>{live ? (live.httpStatus === 403 && live.decision === "rejected_invalid_signature" ? "None presented" : "Self registry, mainnet") : lane.proof}</dd>
               <dt>Agent</dt>
               <dd>{live?.selfAgentId ? `#${live.selfAgentId}${live.agentAddress ? ` · ${truncateMiddle(live.agentAddress, 6, 4)}` : ""}` : isPreview ? "Simulated" : "—"}</dd>
-              <dt>Nullifier</dt>
+              <dt>Same person</dt>
               <dd>
-                {live?.nullifierPrefix
-                  ? `${live.nullifierPrefix}${live.priorSelfAgentId ? ` · shared with #${live.priorSelfAgentId}` : ""}`
+                {live
+                  ? live.sharedHumanWithEarlierAgent
+                    ? `Yes${live.priorSelfAgentId ? `, as agent #${live.priorSelfAgentId}` : ""} · one first-attempt reward per person`
+                    : live.httpStatus === 200
+                      ? "First agent of this person on this job"
+                      : "—"
                   : isPreview
                     ? lane.nullifier
                     : "—"}
@@ -182,7 +186,7 @@ export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybi
                     <span className="truncate" title={e.reason ?? undefined}>
                       {e.decision}
                       {e.selfAgentId ? ` · #${e.selfAgentId}` : ""}
-                      {e.priorSelfAgentId ? ` (slot held by #${e.priorSelfAgentId})` : ""}
+                      {e.priorSelfAgentId ? ` (slot held by #${e.priorSelfAgentId})` : e.sharedHumanWithEarlierAgent ? " (same person, slot already held)" : ""}
                       {e.jobId ? ` · ${e.jobId}` : ""}
                     </span>
                   </li>
