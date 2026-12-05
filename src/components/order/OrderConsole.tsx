@@ -2,7 +2,7 @@
 
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { MyOrders, WalletCard } from "@/components/order/BuyerPanel";
 import { useSystemStatus } from "@/components/status/StatusProvider";
@@ -13,6 +13,25 @@ import { postJson } from "@/lib/client/api";
 import { useCases } from "@/lib/client/use-cases";
 import { paidError, payX402, useInjectedWallet } from "@/lib/client/wallet";
 import { formatToken, formatUnits, isAddress, truncateMiddle, usdToAtomic } from "@/lib/format";
+
+/** For builders in the same hackathon: their live demo is exactly what PocketLab tests. */
+function HackathonNote() {
+  return (
+    <section className="mb-6 grid gap-2 rounded-2xl border border-line-2 bg-bg p-4 sm:p-5" aria-labelledby="hackathon-note">
+      <h2 id="hackathon-note" className="text-[17px]! leading-tight! tracking-[-0.015em]!">
+        Building for a hackathon? Check your demo on a real phone before the judges do.
+      </h2>
+      <ol className="grid list-decimal gap-1 pl-5 text-[14px] text-ink-2">
+        <li>Paste your live URL and one thing a judge would try, for example &ldquo;Connect a wallet and place an order&rdquo;.</li>
+        <li>Pay from your own wallet on Celo (USD₮, USDC or USA₮). No CELO is needed for gas.</li>
+        <li>A Self-verified person runs it on an Android phone, records the screen and marks the second it breaks. Unlock the clip, fix, and order a retest from the same person.</li>
+      </ol>
+      <p className="text-[13px] text-ink-3">
+        Share a pre-filled link: <span className="font-mono break-all">/order?url=https://your.app&amp;task=…&amp;team=…</span>
+      </p>
+    </section>
+  );
+}
 
 const VIEWPORTS = [
   { value: "360x800", os: "Android", size: "360×800" },
@@ -108,6 +127,19 @@ export function OrderConsole() {
   const [viewport, setViewport] = useState<Viewport>("360x800");
   const [network, setNetwork] = useState<NetworkProfile>("5g");
   const [touched, setTouched] = useState(false);
+
+  // Shareable pre-filled order: /order?url=https://…&task=…&team=…
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      const q = new URLSearchParams(window.location.search);
+      const url = q.get("url")?.trim();
+      const t = q.get("task")?.trim();
+      const team = q.get("team")?.trim();
+      if (url) setReleaseUrl(url.slice(0, 2048));
+      if (t) setTask(t.slice(0, 500));
+      if (team) setRequesterName(team.slice(0, 80));
+    });
+  }, []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<ApiError | null>(null);
   const [created, setCreated] = useState<{ id: string; task: string } | null>(null);
@@ -218,6 +250,8 @@ export function OrderConsole() {
         aside={<Status tone={devMode ? "warn" : status ? "ok" : "idle"}>{devMode ? "Dev mode · unpaid orders" : status ? "x402 required" : "Reading status…"}</Status>}
       />
 
+      <HackathonNote />
+
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <form onSubmit={submit} noValidate className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
           <div className="lg:col-span-2">
@@ -235,8 +269,8 @@ export function OrderConsole() {
                     aria-invalid={devMode && Boolean(show("requester"))}
                   />
                 </Field>
-                <Field label="Developer or team" hint="optional">
-                  <input className="field" value={requesterName} maxLength={80} onChange={(e) => setRequesterName(e.target.value)} placeholder="Shown on the diff bench" />
+                <Field label="Your team or project" hint="optional · shown publicly">
+                  <input className="field" value={requesterName} maxLength={80} onChange={(e) => setRequesterName(e.target.value)} placeholder="e.g. your hackathon project name" />
                 </Field>
               </div>
               <Field label="Release URL" error={show("releaseUrl")}>
