@@ -10,6 +10,7 @@ import type {
   ReceiptRun,
 } from "@/lib/bench-model";
 import { ripioRampUrl } from "@/lib/ripio";
+import { isPrivateClip } from "@/lib/server/clip-links";
 import type { Database, QACase, ReceiptEvent, TestRun } from "@/lib/store";
 
 const byCreatedAt = <T extends { createdAt: string }>(a: T, b: T) => a.createdAt.localeCompare(b.createdAt);
@@ -81,7 +82,8 @@ function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: 
     .sort(byCreatedAt)
     .at(-1);
   const base = deviceFor(c);
-  const locked = Boolean(sub) && !isPubliclyVisible(c, opts);
+  // Private clips are never on the public bench, not even dev-only unfunded ones: only signed buyer links play them.
+  const locked = sub !== undefined && (!isPubliclyVisible(c, opts) || isPrivateClip(sub));
   return {
     id: run.id,
     label,

@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { apiError, json } from "@/lib/server/api";
 import { isCaseUnlockedFor } from "@/lib/server/bench";
 import { BUYER_HEADERS, verifyBuyerRequest } from "@/lib/server/buyer-auth";
-import { applyPaidUnlock, buildReport, precheckUnlock, reserveUnlock, type FlowError } from "@/lib/server/paid-flows";
+import { applyPaidUnlock, buildReport, defaultClipLinkContext, precheckUnlock, privateClipNeedsSecret, reserveUnlock, type FlowError } from "@/lib/server/paid-flows";
 import { publicReceipt } from "@/lib/server/x402-receipts";
 import { getStore } from "@/lib/store";
 import { handlePaidRequest } from "@/lib/x402-celo";
@@ -13,8 +13,9 @@ const ORDER_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const flowError = (e: FlowError) => apiError(e.status, { code: e.code, message: e.message });
 
 /**
- * x402-protected unlock of one completed recording: full clip URL plus the
- * timestamped failure report. The unlock is PRIVATE to the buyer who ordered
+ * x402-protected unlock of one completed recording: the clip playback link
+ * (a 10-minute signed /api/clips link for private clips, the unlisted Blob URL
+ * for legacy public ones) plus the timestamped failure report. The unlock is PRIVATE to the buyer who ordered
  * the test (the order's x402 payer); it never makes the clip public.
  *
  *   - Only the ordering buyer's wallet may pay. Any other payer is refused
@@ -37,6 +38,13 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/x402/result
       const db = await getStore().read();
       const err = precheckUnlock(db, orderId);
       if (err) return { ok: false, response: flowError(err) };
+      // A private clip is only playable through a signed link: without the secret, refuse before any payment.
+      if (privateClipNeedsSecret(db, orderId, defaultClipLinkContext())) {
+        return {
+          ok: false,
+          response: apiError(503, { code: "CONFIG_REQUIRED", message: "This recording is private and the server cannot mint playback links (CLIP_URL_SECRET). Nothing was charged.", missing: ["CLIP_URL_SECRET"] }),
+        };
+      }
       const c = db.cases.find((x) => x.id === orderId)!;
 
       // Free re-read for the buyer who already paid, proven by their signature.
