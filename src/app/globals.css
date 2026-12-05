@@ -678,6 +678,7 @@ select optgroup {
   }
   .section-head {
     display: grid;
+    align-content: start;
     gap: var(--s-1h);
     max-width: 720px;
     margin-bottom: var(--s-4);
@@ -933,10 +934,13 @@ select optgroup {
     min-width: 0;
     overflow-x: auto;
     border-radius: var(--r-well);
-    background: var(--well);
+    background: var(--bg-2);
     padding: var(--s-1h) var(--s-2);
     font: 400 13px / 1.6 var(--font-mono);
     white-space: pre;
+  }
+  .card .code {
+    background: var(--well);
   }
 
   /* dark band (the bench) */
