@@ -7,6 +7,8 @@ import { JudgeIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
 import { useSystemStatus } from "@/components/status/StatusProvider";
 import { ApiNotice, CopyButton, PageHead, ProofNote, Status, TxRef } from "@/components/ui";
+import { PublicLedger, ReleaseVerdictCard } from "@/components/verify/ReleaseVerdict";
+import { useCases } from "@/lib/client/use-cases";
 import type { AltanaProofPublic, ApiError, BenchReceiptLine, VerifyTagResponse } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, PAYOUT_LOCAL_TOKENS, selfAgentInfoUrl, SERVICES, TOKENS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
@@ -206,6 +208,7 @@ function TagVerifier() {
 /** `publicUrl` comes from POCKETLAB_PUBLIC_URL on the server (fallback: the production deployment). */
 export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
   const { status, loading, error } = useSystemStatus();
+  const cases = useCases();
   const now = useNow();
   const origin = publicUrl;
   // While /api/system/status loads, show "Loading…" instead of flashing "Not set".
@@ -244,6 +247,8 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
         }
         aside={<Status tone={error ? "bad" : s ? "ok" : loading ? "idle" : "warn"}>{loading ? "Reading…" : error ? `Error: ${error}` : `Read ${s?.generatedAt.slice(11, 19)} UTC`}</Status>}
       />
+
+      <ReleaseVerdictCard cases={cases.cases} loading={cases.loading} error={cases.error} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2 2xl:grid-cols-3">
         <Cell code="J1" title="Single agent wallet" tone={s?.agentWallet ? "ok" : loading ? "idle" : "warn"} stateText={s?.agentWallet ? "Configured" : waiting("Not set")}>
@@ -359,6 +364,8 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
           <Row k="RFQ API">{SERVICES.textileApiV2Url}</Row>
         </Cell>
       </div>
+
+      <PublicLedger cases={cases.cases} loading={cases.loading} />
 
       <section className="band on-dark mt-12! rounded-3xl px-5 py-10! sm:px-10" aria-labelledby="curl-title">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center">
