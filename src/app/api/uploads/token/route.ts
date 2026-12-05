@@ -2,7 +2,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { z } from "zod";
 
 import { apiError, json } from "@/lib/server/api";
-import { blobConfigured } from "@/lib/server/clip-storage";
+import { clipStorageMode, clipStoreToken } from "@/lib/server/clip-storage";
 import { checkJob } from "@/lib/server/submissions";
 import { gateErrorBody, verifyTesterAgentForJob, type GateResult } from "@/lib/self-gate";
 import { getStore } from "@/lib/store";
@@ -23,11 +23,23 @@ class Refused extends Error {
  * raw body. `onBeforeGenerateToken` runs verifyTesterAgentForJob for the job named
  * in clientPayload, so unauthenticated callers never receive an upload token.
  * Tokens allow one MP4/WebM ≤ 25 MB under clips/<jobId>/, valid 10 minutes.
+ *
+ * With CLIP_BLOB_PRIVATE_TOKEN the token is for the PRIVATE clip store and the
+ * response carries `access: "private"`, which the browser passes to the Blob
+ * client `put` (the SDK sends it as x-vercel-blob-access). Otherwise the public store, as before.
  */
 export async function POST(req: Request) {
-  if (!blobConfigured()) {
-    return apiError(503, { code: "CONFIG_REQUIRED", message: "Blob uploads are not configured here (BLOB_READ_WRITE_TOKEN). Use multipart POST /api/submissions.", missing: ["BLOB_READ_WRITE_TOKEN"] });
+  const mode = clipStorageMode();
+  const token = clipStoreToken();
+  if (mode === "local" || !token) {
+    return apiError(503, {
+      code: "CONFIG_REQUIRED",
+      message: "Blob uploads are not configured here (CLIP_BLOB_PRIVATE_TOKEN or BLOB_READ_WRITE_TOKEN). Use multipart POST /api/submissions.",
+      missing: ["CLIP_BLOB_PRIVATE_TOKEN"],
+    });
   }
+  /** The browser must upload with this access level: a private store refuses public blobs. */
+  const access = mode === "blob-private" ? "private" : "public";
   const raw = await req.clone().text();
   if (raw.length > 4096) return apiError(413, { code: "PAYLOAD_TOO_LARGE", message: "Body exceeds 4 KB" });
   let body: HandleUploadBody;
@@ -41,6 +53,8 @@ export async function POST(req: Request) {
     const result = await handleUpload({
       body,
       request: req,
+      // The client token is derived from this store's read-write token, so the upload lands in that store.
+      token,
       onBeforeGenerateToken: async (pathname, clientPayload) => {
         const payload = ClientPayload.safeParse(JSON.parse(clientPayload ?? "null"));
         if (!payload.success) throw new Refused(apiError(400, { code: "BAD_REQUEST", message: "clientPayload must be {\"jobId\",\"clipSha256\"}" }));
@@ -64,7 +78,7 @@ export async function POST(req: Request) {
         };
       },
     });
-    return json(result);
+    return json(result.type === "blob.generate-client-token" ? { ...result, access } : result);
   } catch (err) {
     if (err instanceof Refused) return err.response;
     return apiError(400, { code: "BAD_REQUEST", message: err instanceof Error ? err.message : "Upload token request failed" });

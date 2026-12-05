@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import type { VerifiedTester } from "@/lib/self-gate";
 import { newId, nowIso, PayoutTokenSchema, type Database, type Submission, type TestRun } from "@/lib/store";
-import { CLIP_MIMES, MAX_CLIP_BYTES } from "@/lib/video";
+import { CLIP_MIMES, MAX_CLIP_BYTES, type ClipMime } from "@/lib/video";
 
 const Address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "expected 0x-prefixed 20-byte address");
 
@@ -83,8 +83,17 @@ export function checkPlatform(db: Database, m: Manifest): { ok: true } | { ok: f
   return { ok: false, message: `This job needs ${name(c.platform)}; the recording came from ${name(reported)}.` };
 }
 
-/** Writes the run + submission for a gate-approved tester. Returns null if this human already submitted. */
-export function recordSubmission(db: Database, m: Manifest, tester: VerifiedTester, clipUrl: string): { run: TestRun; submission: Submission } | { conflict: string } {
+/**
+ * Writes the run + submission for a gate-approved tester. Returns null if this human already submitted.
+ * `storage` is where the clip went; "blob-private" marks `clipUrl` as an internal private-store reference.
+ */
+export function recordSubmission(
+  db: Database,
+  m: Manifest,
+  tester: VerifiedTester,
+  clipUrl: string,
+  storage?: NonNullable<Submission["clipStorage"]>,
+): { run: TestRun; submission: Submission } | { conflict: string } {
   const c = db.cases.find((x) => x.id === m.jobId);
   if (!c) return { conflict: "Case disappeared" };
   // Re-checked inside the atomic store update: two testers whose uploads passed
@@ -128,6 +137,9 @@ export function recordSubmission(db: Database, m: Manifest, tester: VerifiedTest
     caseId: c.id,
     createdAt: at,
     clipUrl,
+    ...(storage ? { clipStorage: storage } : {}),
+    clipBytes: m.clipBytes,
+    clipMime: m.mimeType as ClipMime,
     clipSha256: m.clipSha256,
     clipDurationSec: m.durationSec,
     device,

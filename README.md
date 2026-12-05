@@ -1,6 +1,6 @@
 # PocketLab
 
-Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A buyer agent pays over x402 to have a Self-verified human test one release URL and one user task on a real phone. The buyer then pays again to unlock the clip and the timestamped failure report (the clip is unlisted: the link is only given to the buyer who paid to unlock it; it is not access-controlled), accepts the run, and the agent pays the tester automatically in USD₮ or a local stablecoin through Textile FX, under its Altana session key. The buyer can then order a post-fix retest from the same tester.
+Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A buyer agent pays over x402 to have a Self-verified human test one release URL and one user task on a real phone. The buyer then pays again to unlock the clip and the timestamped failure report (with `CLIP_BLOB_PRIVATE_TOKEN` set the clip is private and plays only through a short-lived signed link issued to that buyer; without it the clip is unlisted: the link is only given to the buyer who paid to unlock it, but it is not access-controlled, see [Storage](#storage)), accepts the run, and the agent pays the tester automatically in USD₮ or a local stablecoin through Textile FX, under its Altana session key. The buyer can then order a post-fix retest from the same tester.
 
 - **Live app:** https://pocketlab-eight.vercel.app
 - **Agent card:** `/.well-known/agent-card.json`, also served at `/api/agent-card.json` (ERC-8004 `registration-v1`, x402 block, `attributionTag: "celo_66e4368ef8c6"`)
@@ -28,7 +28,7 @@ Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x40
   - **Admin key:** it never runs on Vercel. `getAltanaAdminClient` throws when `VERCEL` is set.
 - **x402 v2 paid routes.** `POST /api/x402/orders` and `POST /api/x402/results/[orderId]/unlock` are served through Celo's native facilitator. They accept USD₮, USDC and USA₮ (6 decimals, EIP-3009). A case is stored only after settlement, with the settled tx hash.
   - **Reserve before settle.** After the facilitator verifies a payment and before it settles, the route re-checks the order and writes a payment intent in one atomic store update. A known conflict (a retest already open or in flight, a second concurrent unlock, a payer who is not the buyer) cancels the payment, so nothing is charged.
-  - **Private unlocks.** Only the wallet that paid for the order can unlock it. The clip URL and failure label are returned to that buyer only and never appear on `GET /api/cases`. The clip itself sits in a public Vercel Blob store at an unguessable URL: it is unlisted, not access-controlled. The buyer re-reads the report for free by signing `PocketLab unlock` (headers `x-pocketlab-buyer`, `x-pocketlab-timestamp`, `x-pocketlab-signature`).
+  - **Private unlocks.** Only the wallet that paid for the order can unlock it. The clip and failure label are returned to that buyer only and never appear on `GET /api/cases`. With `CLIP_BLOB_PRIVATE_TOKEN` set, the clip sits in a private Vercel Blob store and the report carries a 10-minute signed `/api/clips/<submissionId>` link; without it, the clip sits in a public Blob store at an unguessable URL (unlisted, not access-controlled). The buyer re-reads the report for free by signing `PocketLab unlock` (headers `x-pocketlab-buyer`, `x-pocketlab-timestamp`, `x-pocketlab-signature`).
   - **Recovery.** If a settled payment cannot be stored after 3 attempts, its intent is marked `settled_unrecorded` with the tx hash. `POST /api/admin/reconcile` (bearer) checks the Transfer on Celo and replays the stored order. `GET` lists intents that need attention.
 - **Browser checkout on `/order`.** A buyer connects an injected wallet (MetaMask, Trust Wallet, Valora) on Celo, pays the order in USD₮, USDC or USA₮ (an EIP-3009 authorization the facilitator settles, so no CELO is needed), then under **My orders** unlocks the report, plays the clip, accepts the run (EIP-191 `PocketLab accept`, which triggers the tester payout) and orders the post-fix retest. Without a wallet the page shows the 402 terms for agents.
 - **Accept → automatic payout.** `POST /api/orders/[orderId]/accept` with `{ submissionId }`, signed by the buyer (`PocketLab accept`), pays the tester at the address they signed into the Self-gated manifest:
@@ -46,12 +46,18 @@ Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x40
   - `POST /api/textile/quote` uses the keyless `/rfq/preview`.
   - Settlement needs `TEXTILE_API_KEY` on the server. Without the key, `npm run textile:payout` settles from your machine with a TakerControl proof signed by the local admin key (EIP-712, or `--eip191`).
   - LatAm payouts get a Ripio ramp link.
-- **Storage, split across two Vercel Blob stores:**
-  - **Private state store** (`POCKETLAB_STATE_BLOB_TOKEN`): holds the app state as `state/pocketlab.json`. Writes are ETag-guarded with up to 3 retries.
-  - **Public clip store** (`BLOB_READ_WRITE_TOKEN`): holds the tester recordings.
-  - The two tokens must differ.
-  - Without the state token, state is written to `.data/` locally, or to ephemeral `/tmp` on Vercel.
-  - `data/verified-mainnet.json` is an optional committed ledger (empty by default) merged into every read.
+- **Storage:** see [Storage](#storage).
+
+## Storage
+
+State and recordings live in separate Vercel Blob stores, and every token must differ (the app refuses equal tokens at startup).
+
+- **Private state store** (`POCKETLAB_STATE_BLOB_TOKEN`): holds the app state as `state/pocketlab.json`. Writes are ETag-guarded with up to 3 retries. Without the token, state is written to `.data/` locally, or to ephemeral `/tmp` on Vercel.
+- **Private clip store** (`CLIP_BLOB_PRIVATE_TOKEN`, recommended): new recordings are stored with `access: "private"`, both from the multipart upload and from the browser's direct upload for clips over 4 MB (the upload token is issued for this store and the browser uploads with `access: "private"`). Nobody can open a clip by its blob URL. The buyer who paid the unlock gets a playback link `/api/clips/<submissionId>?exp=…&sig=…`: an HMAC-SHA256 over `submissionId|exp` with `CLIP_URL_SECRET` (32+ chars), valid 10 minutes, refused when expired or more than 15 minutes ahead. The route streams the clip with HTTP Range support and `Cache-Control: private, no-store`. Links are minted only by the unlock route, on the paid unlock or the free buyer-signed re-read; `/order` refreshes an expired link once by re-reading the report. Without `CLIP_URL_SECRET`, `/api/clips` answers 503 and private unlocks are refused before payment.
+- **Public clip store** (`BLOB_READ_WRITE_TOKEN`, legacy): used for new recordings only while `CLIP_BLOB_PRIVATE_TOKEN` is unset. Clips sit at unguessable URLs: unlisted, not access-controlled. Recordings made before the switch keep working from their public URL until they are migrated.
+- **Local** (neither token): clips go to `.data/uploads` and stream from `GET /api/uploads/<id>`.
+- **Migrating existing clips:** `npm run clips:migrate` lists the funded submissions with public Blob clips (dry run). `-- --send` copies each into the private store, checks size and SHA-256 against the signed `clipSha256`, and repoints the submission in the state store. `-- --send --delete-public` also deletes each public blob once its private copy is verified; run later, it re-verifies clips migrated by an earlier `--send` and deletes their public blobs. It never prints full blob URLs or tokens.
+- `data/verified-mainnet.json` is an optional committed ledger (empty by default) merged into every read.
 
 ## Local setup
 
@@ -71,7 +77,7 @@ npm run dev
   - `AGENT_WALLET_ADDRESS`
   - `ALTANA_SESSION_PRIVATE_KEY` (printed once by `altana:setup`)
   - `POCKETLAB_ADMIN_TOKEN` (32+ chars)
-  - `POCKETLAB_STATE_BLOB_TOKEN` and `BLOB_READ_WRITE_TOKEN`
+  - `POCKETLAB_STATE_BLOB_TOKEN`, `CLIP_BLOB_PRIVATE_TOKEN` and `CLIP_URL_SECRET` (and `BLOB_READ_WRITE_TOKEN` while public clips remain)
   - `X402_API_KEY` and `PAYTO_ADDRESS`
   - optionally `TEXTILE_API_KEY`
 
@@ -97,6 +103,7 @@ npm run dev
 | `npm run altana:demo-revoke` | Altana track demo on a **throwaway** session (the live payout session is untouched): `grant` → `use` (tagged) → `overcap` and `offlist` refused → `revoke` → `after` refused. No step argument = quote only |
 | `npm run altana:revoke` | Quotes the revoke; `--send` revokes in one tx, verifies it and captures the post-revoke refusal |
 | `npm run textile:payout` | Textile FX preview; `--send` settles swap and payout through the session key |
+| `npm run clips:migrate` | Lists funded submissions with public Blob clips (dry run); `--send` copies them to the private clip store, verifies size and SHA-256 and repoints the submissions; `--send --delete-public` also deletes the verified public blobs. Sends no transaction |
 
 Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--sync` sends verified state to `POST /api/admin/sync`, which re-checks every hash on Celo before saving.
 
@@ -108,7 +115,7 @@ npm test        # no network calls (RPC, relay, Textile and Blob are injected fa
 npm run build   # Next.js production build
 ```
 
-The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `blob-state-io`, `paid-flows`, `repo-refs`, `repo-rules`, `self-gate`, `textile-fx`, `video` and `x402-config`. GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the build on every pull request and every push to `main`.
+The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `blob-state-io`, `clips-migrate`, `paid-flows`, `private-clips`, `repo-refs`, `repo-rules`, `self-gate`, `textile-fx`, `video` and `x402-config`. GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the build on every pull request and every push to `main`.
 
 Repo rules are enforced in code, not prose:
 - **ESLint** (`eslint.config.mjs`): no `createWalletClient` outside the tagged factory and the browser signer, no transaction sends from browser code, no `NEXT_PUBLIC_*` reads, no x402 `getDefaultAsset` (it picks USDC).

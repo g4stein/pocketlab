@@ -85,7 +85,7 @@ describe("private unlocks", () => {
     const r = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER)));
     assert.deepEqual(r, { ok: false, alreadyUnlocked: true });
     const report = buildReport(await store.read(), "case_1", ORIGIN);
-    assert.equal(report?.recording.clipUrl.includes("clip-secret"), true);
+    assert.equal(report?.recording.clipUrl?.includes("clip-secret"), true);
     assert.equal(report?.submissionId, "sub_case_1");
   });
 

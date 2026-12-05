@@ -103,11 +103,11 @@ run(async () => {
     await show(tokenRes);
     return;
   }
-  const { clientToken } = (await tokenRes.json()) as { clientToken: string };
+  const { clientToken, access } = (await tokenRes.json()) as { clientToken: string; access?: "public" | "private" };
 
-  // 2. Upload straight to Vercel Blob.
-  const blob = await put(pathname, Buffer.from(bytes), { access: "public", token: clientToken, contentType: mime, multipart: bytes.byteLength > 5 * 1024 * 1024 });
-  console.log(`Blob    ${blob.url}`);
+  // 2. Upload straight to Vercel Blob ("private" when the server uses CLIP_BLOB_PRIVATE_TOKEN).
+  const blob = await put(pathname, Buffer.from(bytes), { access: access === "private" ? "private" : "public", token: clientToken, contentType: mime, multipart: bytes.byteLength > 5 * 1024 * 1024 });
+  console.log(`Blob    ${access === "private" ? "private" : "public"} · ${blob.pathname}`);
 
   // 3. Signed JSON manifest pointing at the blob.
   const manifestText = JSON.stringify({ ...manifest, clipUrl: blob.url });

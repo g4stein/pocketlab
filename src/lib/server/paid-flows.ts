@@ -13,10 +13,11 @@ import type { z } from "zod";
 
 import { timecode } from "@/lib/format";
 import { isCaseUnlockedFor } from "@/lib/server/bench";
+import { clipPlaybackPath, clipUrlSecret, isPrivateClip } from "@/lib/server/clip-links";
 import { checkRetest, newCaseRecord, type PaidNewCaseBody, RETEST_ERROR_TEXT, retestCaseRecord } from "@/lib/server/orders";
 import { hasBlockingIntent, patchIntent, pushIntent, sameAddress, type PayerContext } from "@/lib/server/payment-intents";
 import { settlementReceipt } from "@/lib/server/x402-receipts";
-import type { Database, PaymentIntent, QACase, ReceiptEvent } from "@/lib/store";
+import type { Database, PaymentIntent, QACase, ReceiptEvent, Submission } from "@/lib/store";
 import type { Settlement } from "@/lib/x402-celo";
 
 export type PaidOrder = { type: "new"; input: z.infer<typeof PaidNewCaseBody> } | { type: "retest"; originalId: string };
@@ -130,12 +131,42 @@ export function completedRecording(db: Database, orderId: string) {
 
 export type UnlockReport = NonNullable<ReturnType<typeof buildReport>>;
 
-/** Full clip URL + timestamped failure report. Only ever returned to the paying buyer. */
-export function buildReport(db: Database, orderId: string, origin: string) {
+/** What buildReport needs to mint a playback link for a private clip. */
+export interface ClipLinkContext {
+  /** CLIP_URL_SECRET (32+ chars), or null when unset. */
+  secret: string | null;
+  nowMs: number;
+}
+
+export const defaultClipLinkContext = (env: NodeJS.ProcessEnv = process.env): ClipLinkContext => ({ secret: clipUrlSecret(env), nowMs: Date.now() });
+
+/** True when the order's recording is private but no link can be minted (CLIP_URL_SECRET unset): refuse before any payment. */
+export function privateClipNeedsSecret(db: Database, orderId: string, ctx: ClipLinkContext): boolean {
+  const sub = completedRecording(db, orderId)?.sub;
+  return Boolean(sub && isPrivateClip(sub) && !ctx.secret);
+}
+
+/**
+ * Where the buyer plays the clip.
+ *   private clip → fresh signed same-origin /api/clips/<submissionId> link (10 min); the
+ *                  private blob reference itself is never returned.
+ *   legacy       → the stored unlisted Blob URL, or the local /api/uploads path made absolute.
+ */
+function playback(sub: Submission, origin: string, ctx: ClipLinkContext) {
+  if (isPrivateClip(sub)) {
+    if (!ctx.secret) return { clipUrl: null, clipAccess: "signed" as const, clipUrlExpiresAt: null };
+    const link = clipPlaybackPath(sub.id, ctx.secret, ctx.nowMs);
+    return { clipUrl: `${origin}${link.path}`, clipAccess: "signed" as const, clipUrlExpiresAt: new Date(link.expiresAtMs).toISOString() };
+  }
+  return { clipUrl: sub.clipUrl.startsWith("/") ? `${origin}${sub.clipUrl}` : sub.clipUrl, clipAccess: "unlisted" as const, clipUrlExpiresAt: null };
+}
+
+/** Clip playback link + timestamped failure report. Only ever returned to the paying buyer. */
+export function buildReport(db: Database, orderId: string, origin: string, clips: ClipLinkContext = defaultClipLinkContext()) {
   const rec = completedRecording(db, orderId);
   if (!rec?.run || !rec.sub) return null;
   const { c, run, sub } = rec;
-  const clipUrl = sub.clipUrl.startsWith("/") ? `${origin}${sub.clipUrl}` : sub.clipUrl;
+  const { clipUrl, clipAccess, clipUrlExpiresAt } = playback(sub, origin, clips);
   const payout = db.payouts.find((p) => p.runId === run.id);
   return {
     orderId: c.id,
@@ -147,6 +178,9 @@ export function buildReport(db: Database, orderId: string, origin: string) {
     submissionId: sub.id,
     recording: {
       clipUrl,
+      /** "signed": private clip, `clipUrl` expires at `clipUrlExpiresAt` (re-read for a new one). "unlisted": legacy public URL. */
+      clipAccess,
+      clipUrlExpiresAt,
       clipSha256: sub.clipSha256,
       durationSec: sub.clipDurationSec,
       device: sub.device,

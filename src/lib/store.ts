@@ -9,7 +9,8 @@
  *       (`useCache: false`); writes are conditional on the ETag read (`ifMatch`),
  *       and `Store.update` re-runs the change on a conflict (up to 3 retries).
  *       This is deliberately NOT the public clip store (`BLOB_READ_WRITE_TOKEN`):
- *       the document holds full Self human nullifiers.
+ *       the document holds full Self human nullifiers. Nor is it the private
+ *       clip store (`CLIP_BLOB_PRIVATE_TOKEN`); `createAdapter` refuses equal tokens.
  *   - "file": one JSON document.
  *       Local:   <cwd>/.data/pocketlab.json
  *       Vercel:  <os.tmpdir()>/pocketlab/pocketlab.json  (the deploy FS is read-only;
@@ -117,8 +118,18 @@ export const SubmissionSchema = z.object({
   runId: z.string(),
   caseId: z.string(),
   createdAt: IsoDate,
-  /** https URL (Vercel Blob) or a same-origin local upload path (/api/uploads/<id>). */
+  /**
+   * https URL (Vercel Blob) or a same-origin local upload path (/api/uploads/<id>).
+   * With `clipStorage: "blob-private"` this is an internal reference into the
+   * PRIVATE clip store (not playable without the server token); buyers get a
+   * short-lived signed /api/clips/<submissionId> link instead.
+   */
   clipUrl: z.union([z.url({ protocol: /^https$/ }), z.string().regex(/^\/api\/uploads\/[a-f0-9]{32}$/)]),
+  /** Where the clip lives. Absent on older records: public Blob URL or local path, as before. */
+  clipStorage: z.enum(["blob", "local", "blob-private"]).optional(),
+  /** Size and type from the signed manifest (used to answer HTTP Range requests). Absent on older records. */
+  clipBytes: z.number().int().positive().optional(),
+  clipMime: z.enum(["video/mp4", "video/webm"]).optional(),
   clipSha256: z.string().regex(/^[0-9a-f]{64}$/),
   clipDurationSec: z.number().positive().max(600),
   device: z.object({
@@ -705,7 +716,22 @@ export function vercelBlobStateIO(token: string): BlobStateIO {
   });
 }
 
+/**
+ * `CLIP_BLOB_PRIVATE_TOKEN` (the PRIVATE clip store) must be its own store:
+ * not the state store (which holds full Self nullifiers) and not the public
+ * clip store (whose blobs anyone with the URL can read). Returns the problem, or null.
+ */
+export function clipPrivateTokenProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const clipToken = env.CLIP_BLOB_PRIVATE_TOKEN?.trim();
+  if (!clipToken) return null;
+  if (clipToken === env.POCKETLAB_STATE_BLOB_TOKEN?.trim()) return "CLIP_BLOB_PRIVATE_TOKEN must be a separate PRIVATE clip store, not the state store token (POCKETLAB_STATE_BLOB_TOKEN)";
+  if (clipToken === env.BLOB_READ_WRITE_TOKEN?.trim()) return "CLIP_BLOB_PRIVATE_TOKEN must be a separate PRIVATE clip store, not the public clip store token (BLOB_READ_WRITE_TOKEN)";
+  return null;
+}
+
 export function createAdapter(env: NodeJS.ProcessEnv = process.env): StoreAdapter {
+  const clipProblem = clipPrivateTokenProblem(env);
+  if (clipProblem) throw new Error(clipProblem);
   const stateToken = env.POCKETLAB_STATE_BLOB_TOKEN?.trim();
   const driver = (env.POCKETLAB_STORE_DRIVER?.trim() || (stateToken ? "blob" : "file")).toLowerCase();
   if (driver === "memory") return new MemoryAdapter();
