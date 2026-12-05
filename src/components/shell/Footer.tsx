@@ -27,7 +27,7 @@ export function Footer() {
             <h4>Roles</h4>
             <Link href="/order">Order a test</Link>
             <Link href="/tester">Tester desk</Link>
-            <Link href="/verify">Judge verifier</Link>
+            <Link href="/verify">Evidence</Link>
           </div>
           <div>
             <h4>Source</h4>
@@ -44,7 +44,7 @@ export function Footer() {
         </nav>
       </div>
       <div className="wrap legal">
-        <span>PocketLab · Celo mainnet 42220 · Calibration preview data is labeled and never shown as onchain.</span>
+        <span>PocketLab · Celo mainnet 42220 · Sample data is labeled and never shown as onchain.</span>
         <span>Design patterns adapted from the MIT-licensed Ferrow template. Illustrations are original.</span>
       </div>
     </footer>

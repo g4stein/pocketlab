@@ -154,7 +154,7 @@ export function SybilGate({ mode, sybilLimit }: { mode: "preview" | "live"; sybi
                     : "—"}
               </dd>
               <dt>Source</dt>
-              <dd>{isPreview ? "Simulated · calibration" : live ? `Live gate log · ${hhmmss(live.at)} UTC` : "No live decision for this lane yet"}</dd>
+              <dd>{isPreview ? "Simulated · sample" : live ? `Live gate log · ${hhmmss(live.at)} UTC` : "No live decision for this lane yet"}</dd>
             </dl>
             {live?.reason && <p className="mt-2 text-[13px] text-ink-2">{live.reason}</p>}
           </div>

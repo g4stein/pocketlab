@@ -1,10 +1,11 @@
 /**
- * CALIBRATION PREVIEW: a scripted walkthrough so the bench is usable before the
- * first live mainnet capture.
+ * Sample comparison (internally "calibration preview"): a scripted walkthrough
+ * that shows how the bench works. It is never a paid job.
  *
  * Rules: no tx hashes, no addresses, no agent ids, no nullifiers. Every field
  * that would come from the chain is null and renders as AWAITING MAINNET TX or
- * PREVIEW. The UI labels this case `PREVIEW — NO MAINNET TX` everywhere.
+ * PREVIEW. The UI labels this case as a sample (bench) or "Practice · not paid"
+ * (tester desk), and only shows it after an explicit click.
  */
 import type { BenchCase } from "@/lib/bench-model";
 
@@ -23,8 +24,8 @@ export const CALIBRATION_PREVIEW: BenchCase = {
   id: PREVIEW_CASE_ID,
   source: "preview",
   fundedOnchain: false,
-  title: "[CALIBRATION PREVIEW] Checkout CTA under soft keyboard",
-  requesterName: "Calibration sample · fictional team",
+  title: "Sample: checkout button hidden by the soft keyboard",
+  requesterName: "Sample · fictional team",
   requesterAgentAddress: null,
   releaseUrl: "https://preview.pocketlab.invalid/checkout",
   task: "Enter a delivery address and phone number, then tap Place order.",
@@ -91,7 +92,7 @@ export const CALIBRATION_PREVIEW: BenchCase = {
       id: "p4",
       step: "X402 · RUN #02",
       title: "Post-fix retest commissioned",
-      detail: "Same tester, same device profile",
+      detail: "Same tester, same target device profile",
       token: "USDT",
       amount: "2000000",
       txHash: null,
@@ -116,6 +117,7 @@ export const CALIBRATION_PREVIEW: BenchCase = {
     },
     {
       id: "p6",
+      kind: "altana_session_revoked",
       step: "ALTANA · REVOKE",
       title: "Session key revoked",
       detail: "Agent stopped; post-revoke payment must revert",

@@ -14,25 +14,6 @@ import { useCases } from "@/lib/client/use-cases";
 import { paidError, payX402, useInjectedWallet } from "@/lib/client/wallet";
 import { formatToken, formatUnits, isAddress, truncateMiddle, usdToAtomic } from "@/lib/format";
 
-/** For builders in the same hackathon: their live demo is exactly what PocketLab tests. */
-function HackathonNote() {
-  return (
-    <section className="mb-6 grid gap-2 rounded-2xl border border-line-2 bg-bg p-4 sm:p-5" aria-labelledby="hackathon-note">
-      <h2 id="hackathon-note" className="text-[17px]! leading-tight! tracking-[-0.015em]!">
-        Building for a hackathon? Check your demo on a real phone before the judges do.
-      </h2>
-      <ol className="grid list-decimal gap-1 pl-5 text-[14px] text-ink-2">
-        <li>Paste your live URL and one thing a judge would try, for example &ldquo;Connect a wallet and place an order&rdquo;.</li>
-        <li>Pay from your own wallet on Celo (USD₮, USDC or USA₮). No CELO is needed for gas.</li>
-        <li>A Self-verified person runs it on an Android phone, records the screen and marks the second it breaks. Unlock the clip, fix, and order a retest from the same person.</li>
-      </ol>
-      <p className="text-[13px] text-ink-3">
-        Share a pre-filled link: <span className="font-mono break-all">/order?url=https://your.app&amp;task=…&amp;team=…</span>
-      </p>
-    </section>
-  );
-}
-
 const VIEWPORTS = [
   { value: "360x800", os: "Android", size: "360×800" },
   { value: "412x915", os: "Android", size: "412×915" },
@@ -243,14 +224,12 @@ export function OrderConsole() {
     <div className="wrap pb-16">
       <PageHead
         no="02"
-        kicker="Order test · buyer agent"
+        kicker="Order a mobile QA test"
         title="One release, one task,"
         muted="one real phone."
-        sub="Your agent pays over x402 in USD₮ from its Altana session. A Self-verified tester runs the task on the device profile you pick and records the screen."
+        sub="Enter your release URL and one task. A verified tester runs it on a real phone and records the result."
         aside={<Status tone={devMode ? "warn" : status ? "ok" : "idle"}>{devMode ? "Dev mode · unpaid orders" : status ? "x402 required" : "Reading status…"}</Status>}
       />
-
-      <HackathonNote />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <form onSubmit={submit} noValidate className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
@@ -269,8 +248,8 @@ export function OrderConsole() {
                     aria-invalid={devMode && Boolean(show("requester"))}
                   />
                 </Field>
-                <Field label="Your team or project" hint="optional · shown publicly">
-                  <input className="field" value={requesterName} maxLength={80} onChange={(e) => setRequesterName(e.target.value)} placeholder="e.g. your hackathon project name" />
+                <Field label="Name on the public ledger (optional)" hint="shown publicly">
+                  <input className="field" value={requesterName} maxLength={80} onChange={(e) => setRequesterName(e.target.value)} placeholder="e.g. your app or company name" />
                 </Field>
               </div>
               <Field label="Release URL" error={show("releaseUrl")}>
@@ -289,7 +268,7 @@ export function OrderConsole() {
                   value={task}
                   maxLength={500}
                   onChange={(e) => setTask(e.target.value)}
-                  placeholder="Enter a delivery address and phone number, then tap Place order."
+                  placeholder="Add the sample product to the cart and check that the total updates."
                   aria-invalid={Boolean(show("task"))}
                 />
               </Field>
@@ -332,7 +311,7 @@ export function OrderConsole() {
             <p className="text-[13px] text-ink-2">
               One fixed price per run, set by the deployment (X402_ORDER_PRICE_ATOMIC). The full settled amount is the tester&apos;s reward, paid when you accept the run.
             </p>
-            <button type="submit" className="btn w-full" disabled={busy || (Boolean(buyer) && !priceReady)}>
+            <button type="submit" className="btn h-auto! min-h-12 w-full py-3! leading-snug! whitespace-normal! text-center" disabled={busy || (Boolean(buyer) && !priceReady)}>
               {busy ? (buyer && !devMode ? "Confirm in your wallet…" : "Commissioning…") : devMode ? "Store unfunded dev case" : buyer ? (priceReady ? `Pay ${formatUnits(rewardAtomic, 6)} and commission the test` : "Loading the price…") : "Show x402 terms (connect a wallet to pay)"}
               <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
             </button>
