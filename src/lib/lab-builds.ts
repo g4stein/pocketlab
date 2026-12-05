@@ -1,6 +1,7 @@
 /**
- * Fixed test targets for a real fail → fix → pass case: a fictional shop
- * checkout in two builds that never change once deployed.
+ * Test fixtures for a real fail → fix → pass case: a fictional shop checkout
+ * in two versions. Both are served by whatever PocketLab deployment is live, so
+ * the deployment commit is shared by v1 and v2; the version is the fixture.
  *
  *   v1  the Pay row has a 520 px minimum width and the page clips horizontal
  *       overflow, so on a phone the Pay button is off-screen and unreachable

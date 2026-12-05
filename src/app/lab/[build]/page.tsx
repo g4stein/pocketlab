@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { LabCheckout } from "@/components/lab/LabCheckout";
 import { isLabBuild, LAB_BUILDS } from "@/lib/lab-builds";
 
-export const metadata: Metadata = { title: "Test target", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Test fixture", robots: { index: false, follow: false } };
 
 export function generateStaticParams() {
   return LAB_BUILDS.map((build) => ({ build }));
