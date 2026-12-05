@@ -326,7 +326,7 @@ export const PaymentIntentSchema = z.object({
   /** JSON of the validated order input, so a reconcile can apply it later. */
   input: z.string().max(8192),
   status: z.enum([
-    /** Verified and reserved; settlement not finished. Stops blocking after `expiresAt`. */
+    /** Verified and reserved; settlement not finished. After `expiresAt` it is uncertain (the function died) and keeps blocking until reconciled or released. */
     "reserved",
     /** Settled and recorded. */
     "settled",

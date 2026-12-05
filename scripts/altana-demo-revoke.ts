@@ -3,14 +3,16 @@
  * The live payout session is never touched. OWNER-ONLY (local): needs
  * AGENT_PRIVATE_KEY and AGENT_WALLET_ADDRESS in .env.local.
  *
- *   npm run altana:demo-revoke                  # quote the demo grant (nothing sent)
- *   npm run altana:demo-revoke -- grant         # 1 tx  (~0.3 CELO)
- *   npm run altana:demo-revoke -- use           # 1 tx  (0.001 USD₮ to the wallet itself, tagged)
- *   npm run altana:demo-revoke -- overcap       # refused before sending (spend cap)
- *   npm run altana:demo-revoke -- offlist       # refused before sending (allowlist)
- *   npm run altana:demo-revoke -- quote-revoke  # nothing sent
- *   npm run altana:demo-revoke -- revoke        # 1 tx  (~0.15 CELO)
- *   npm run altana:demo-revoke -- after         # refused before sending (key revoked)
+ *   npm run altana:demo-revoke                         # quote the demo grant (nothing sent)
+ *   npm run altana:demo-revoke -- grant --send         # 1 tx  (~0.3 CELO)
+ *   npm run altana:demo-revoke -- use --send           # 1 tx  (0.001 USD₮ to the wallet itself, tagged)
+ *   npm run altana:demo-revoke -- overcap              # refused before sending (spend cap)
+ *   npm run altana:demo-revoke -- offlist              # refused before sending (allowlist)
+ *   npm run altana:demo-revoke -- quote-revoke         # nothing sent
+ *   npm run altana:demo-revoke -- revoke --send        # 1 tx  (~0.15 CELO)
+ *   npm run altana:demo-revoke -- after                # refused before sending (key revoked)
+ *
+ * The three sending steps (grant, use, revoke) are dry runs without --send.
  *
  * The demo key is generated once into .data/altana-demo/ (git-ignored). Each
  * refused step asks the relay for a quote only; if a quote unexpectedly
@@ -38,7 +40,7 @@ import {
 import { verifyIntents } from "@celo/attribution-tags";
 import { createPublicClient, encodeFunctionData, erc20Abi, formatUnits, getAddress, http, type Hex, type PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { requireEnv } from "./_env";
+import { hasFlag, requireEnv } from "./_env";
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN, TOKENS, assertAttributionTag, celoscanTxUrl } from "@/lib/celo-config";
 
 const DIR = path.resolve(process.cwd(), ".data", "altana-demo");
@@ -46,6 +48,8 @@ const CAP_USDT = BigInt(20000); // 0.02 USD₮ per day
 const FEE_CAP_CELO = BigInt("1000000000000000000"); // 1 CELO per day for relay fees
 const USE_AMOUNT = BigInt(1000); // 0.001 USD₮
 const OVERCAP_AMOUNT = BigInt(50000); // 0.05 USD₮ > cap
+/** Steps that broadcast a transaction; every other step only quotes. */
+const SENDING_STEPS = new Set(["grant", "use", "revoke"]);
 
 const tag = assertAttributionTag(CELO_ATTRIBUTION_TAG);
 const client = createClient({ chains: [CELO], appCode: tag, agentIdentity: false });
@@ -114,6 +118,10 @@ async function main() {
   const step = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "quote";
   const { wallet, signer } = admin();
   console.log(`Wallet     ${wallet.address}\nDemo key   ${privateKeyToAccount(demoKey()).address}\nStep       ${step}\n`);
+  if (SENDING_STEPS.has(step) && !hasFlag("send")) {
+    console.log(`Dry run: "${step}" sends a Celo mainnet transaction. Nothing was sent. Re-run with --send.`);
+    return;
+  }
 
   switch (step) {
     case "quote": {

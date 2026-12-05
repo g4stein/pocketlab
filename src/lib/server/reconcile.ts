@@ -16,6 +16,7 @@ import { getCeloPublicClient } from "@/lib/attribution";
 import { CELO_CAIP2, x402AssetByAddress } from "@/lib/celo-config";
 import { PaidNewCaseBody } from "@/lib/server/orders";
 import { applyPaidOrder, applyPaidUnlock, type PaidOrder } from "@/lib/server/paid-flows";
+import { isUncertainIntent } from "@/lib/server/payment-intents";
 import { transferredAmount } from "@/lib/server/tx-validate";
 import type { PaymentIntent, Store } from "@/lib/store";
 import type { Settlement } from "@/lib/x402-celo";
@@ -53,6 +54,31 @@ const OrderInput = z.union([
 const UnlockInput = z.object({ orderId: z.string().min(1).max(100) });
 
 const RECONCILABLE = new Set<PaymentIntent["status"]>(["settled_unrecorded", "indeterminate", "reserved"]);
+
+/** Intents the owner must look at: uncertain payments (they block competing payments) and refunds owed. */
+export function intentsNeedingAttention(intents: readonly PaymentIntent[], nowMs: number): PaymentIntent[] {
+  return intents.filter((i) => i.status === "refund_owed" || isUncertainIntent(i, nowMs));
+}
+
+/**
+ * Releases an uncertain intent that never settled, so the buyer can pay again.
+ * Only for a timed-out (`indeterminate`) or abandoned (`reserved` past its TTL)
+ * intent with no tx hash, after the owner checked on Celoscan that the payer's
+ * wallet sent nothing to PayTo. A `settled_unrecorded` intent has a hash: reconcile it.
+ */
+export async function releaseIntent(args: { intentId: string }, deps: Pick<ReconcileDeps, "store" | "nowMs">): Promise<ReconcileResult> {
+  return deps.store.update((db): ReconcileResult => {
+    const intent = db.paymentIntents.find((i) => i.id === args.intentId);
+    if (!intent) return { ok: false, status: 404, code: "NOT_FOUND", message: `Payment intent ${args.intentId} not found` };
+    if (intent.status === "released") return { ok: true, intent, alreadyDone: true };
+    const nowMs = deps.nowMs();
+    if (intent.txHash || !isUncertainIntent(intent, nowMs) || intent.status === "settled_unrecorded") {
+      return { ok: false, status: 409, code: "CONFLICT", message: `Intent is ${intent.status}${intent.txHash ? ` with tx ${intent.txHash}` : ""}; only an unsettled timed-out or abandoned intent can be released.` };
+    }
+    Object.assign(intent, { status: "released", note: `Released by owner after checking Celo (was ${intent.status})`, updatedAt: new Date(nowMs).toISOString() });
+    return { ok: true, intent, alreadyDone: false };
+  });
+}
 
 export async function reconcileIntent(args: { intentId: string; txHash?: Hex }, deps: ReconcileDeps): Promise<ReconcileResult> {
   const db = await deps.store.read();

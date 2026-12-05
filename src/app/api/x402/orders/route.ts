@@ -10,6 +10,12 @@ import { handlePaidRequest } from "@/lib/x402-celo";
 const flowError = (e: FlowError) => apiError(e.status, { code: e.code, message: e.message });
 
 /**
+ * Shorter than PAYMENT_INTENT_TTL_MS (3 min): a reservation still `reserved`
+ * after its TTL belongs to a function that died, so it is treated as uncertain.
+ */
+export const maxDuration = 60;
+
+/**
  * x402-protected order endpoint (Celo mainnet, exact scheme).
  *
  * Body (JSON), validated BEFORE any payment is requested:

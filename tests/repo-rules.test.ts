@@ -31,10 +31,19 @@ describe("owner scripts that can move funds", () => {
     /\bwrapFetchWithPayment\(/,
     /\bfetchWithX402\(/,
   ];
-  /** Step-driven scripts whose default step only quotes. */
-  const STEP_GATED: Record<string, RegExp> = { "altana-demo-revoke.ts": /\?\?\s*"quote"/ };
-
   const scripts = readdirSync(path.join(ROOT, "scripts")).filter((f) => f.endsWith(".ts") && !f.startsWith("_"));
+
+  it("x402-buy-order.ts: --accept (which pays the tester) is a dry run without --send", () => {
+    const src = read("scripts/x402-buy-order.ts");
+    const body = src.slice(src.indexOf("async function accept("), src.indexOf("run(async"));
+    assert.ok(/if \(!hasFlag\("send"\)\)[\s\S]*?return;/.test(body) && body.indexOf('hasFlag("send")') < body.indexOf("await fetch("), "--accept must check --send before it POSTs");
+  });
+
+  it("altana-demo-revoke.ts: grant, use and revoke are dry runs without --send", () => {
+    const src = read("scripts/altana-demo-revoke.ts");
+    assert.match(src, /SENDING_STEPS = new Set\(\["grant", "use", "revoke"\]\)/);
+    assert.ok(src.indexOf('!hasFlag("send")') < src.indexOf("switch (step)"), "the --send check runs before any step");
+  });
 
   it("finds the money-moving scripts (guards this test against a silent no-op)", () => {
     const moving = scripts.filter((f) => SENDS.some((r) => r.test(read(`scripts/${f}`))));
@@ -45,7 +54,7 @@ describe("owner scripts that can move funds", () => {
     const src = read(`scripts/${f}`);
     if (!SENDS.some((r) => r.test(src))) continue;
     it(`${f} is a dry run unless --send / --pay is given`, () => {
-      const gated = STEP_GATED[f] ? STEP_GATED[f].test(src) : /hasFlag\("(send|pay)"\)/.test(src);
+      const gated = /hasFlag\("(send|pay)"\)/.test(src);
       assert.ok(gated, `${f} can move funds but has no --send/--pay (or quote-by-default) gate`);
     });
   }

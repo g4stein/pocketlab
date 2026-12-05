@@ -38,6 +38,8 @@ export async function GET(req: Request) {
     }
     return json({ ok: true, address, agentId: agentId > BigInt(0) ? agentId.toString() : null, nonce: nonce.toString(), verified: hasHumanProof && isProofFresh, hasHumanProof, isProofFresh, registry });
   } catch (err) {
-    return apiError(502, { code: "RPC_ERROR", message: `Could not read the Self registry: ${err instanceof Error ? err.message.slice(0, 200) : "RPC error"}` });
+    // viem error text can carry the RPC URL (and an API key in its path): log it, never return it.
+    console.error("[self/agent] registry read failed", err);
+    return apiError(502, { code: "RPC_ERROR", message: "Could not read the Self registry on Celo. Try again in a moment." });
   }
 }

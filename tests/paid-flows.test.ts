@@ -12,7 +12,7 @@ import type { Hex } from "viem";
 import { isCaseUnlockedFor, listBenchCases } from "@/lib/server/bench";
 import { BUYER_HEADERS, buyerAuthMessage, verifyBuyerRequest, type BuyerAuthDeps } from "@/lib/server/buyer-auth";
 import { applyPaidOrder, applyPaidUnlock, buildReport, precheckOrder, reserveOrder, reserveUnlock } from "@/lib/server/paid-flows";
-import { reconcileIntent } from "@/lib/server/reconcile";
+import { intentsNeedingAttention, reconcileIntent, releaseIntent } from "@/lib/server/reconcile";
 import { emptyDatabase, MemoryAdapter, PAYMENT_INTENT_TTL_MS, Store, StoreConflictError, type Database, type VersionedStoreAdapter } from "@/lib/store";
 
 import { hash, transferLog, WALLET } from "./helpers/chain-fakes";
@@ -136,13 +136,52 @@ describe("double-unlock guard", () => {
     assert.equal((await one.read()).paymentIntents.length, 1);
   });
 
-  it("a stale reservation (settlement never finished) stops blocking after its TTL", async () => {
+  it("an abandoned reservation (the function died mid-settlement) keeps blocking until the owner releases it", async () => {
     const store = await seeded();
-    await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW)));
+    const first = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW)));
+    assert.ok(first.ok);
+    const inFlight = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW + 1_000)));
+    assert.ok(!inFlight.ok && !inFlight.alreadyUnlocked && /already in progress/.test(inFlight.error.message));
+
+    const later = NOW + PAYMENT_INTENT_TTL_MS + 1;
+    const stale = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, later)));
+    assert.ok(!stale.ok && !stale.alreadyUnlocked && stale.error.status === 409);
+    assert.match(!stale.ok && !stale.alreadyUnlocked ? stale.error.message : "", /not confirmed and may have settled/);
+    assert.deepEqual(intentsNeedingAttention((await store.read()).paymentIntents, later).map((i) => i.id), [first.intent.id]);
+
+    const released = await releaseIntent({ intentId: first.intent.id }, { store, nowMs: () => later });
+    assert.ok(released.ok && released.intent.status === "released");
+    const retry = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, later)));
+    assert.equal(retry.ok, true);
+  });
+
+  it("a timed-out settlement blocks a second payment; the owner can release it only while it has no tx hash", async () => {
+    const store = await seeded();
+    const first = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW)));
+    assert.ok(first.ok);
+    await store.update((db) => {
+      Object.assign(db.paymentIntents[0], { status: "indeterminate" });
+    });
     const blocked = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW + 1_000)));
-    assert.equal(blocked.ok, false);
-    const later = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW + PAYMENT_INTENT_TTL_MS + 1)));
-    assert.equal(later.ok, true);
+    assert.ok(!blocked.ok && !blocked.alreadyUnlocked && blocked.error.status === 409);
+
+    // A fresh reservation is still in flight: not releasable.
+    const fresh = await store.update((db) => {
+      const r = reserveOrder(db, { type: "retest", originalId: "case_1" }, payerCtx(BUYER, NOW));
+      assert.ok(r.ok);
+      return r.intent.id;
+    });
+    const notYet = await releaseIntent({ intentId: fresh }, { store, nowMs: () => NOW + 1_000 });
+    assert.ok(!notYet.ok && notYet.status === 409);
+
+    // Settled but unrecorded (has a hash): reconcile it, never release it.
+    await store.update((db) => {
+      Object.assign(db.paymentIntents[0], { status: "settled_unrecorded", txHash: hash(0x5e7) });
+    });
+    const refused = await releaseIntent({ intentId: first.intent.id }, { store, nowMs: () => NOW + 1_000 });
+    assert.ok(!refused.ok && refused.status === 409);
+    const stillBlocked = await store.update((db) => reserveUnlock(db, "case_1", payerCtx(BUYER, NOW + 10 * PAYMENT_INTENT_TTL_MS)));
+    assert.equal(stillBlocked.ok, false);
   });
 
   it("a duplicate settlement that slipped through is recorded as a refund owed, not a second unlock", async () => {
@@ -196,6 +235,28 @@ describe("retest reservations (pre-settlement)", () => {
     assert.equal(first.ok, true);
     assert.ok(!second.ok && second.error.status === 409);
     assert.match(!second.ok ? second.error.message : "", /Nothing was charged/);
+  });
+
+  it("only the buyer who ordered the original test can order its retest (refused before settlement)", async () => {
+    const store = await seeded();
+    const stranger = await store.update((db) => reserveOrder(db, order, payerCtx(STRANGER)));
+    assert.ok(!stranger.ok && stranger.error.status === 403);
+    assert.match(!stranger.ok ? stranger.error.message : "", /Nothing was charged/);
+    assert.equal((await store.read()).paymentIntents.length, 0, "nothing reserved");
+    const buyer = await store.update((db) => reserveOrder(db, order, payerCtx(BUYER)));
+    assert.equal(buyer.ok, true);
+  });
+
+  it("a stranger's retest settlement that slipped through is a refund owed, never a retest they own", async () => {
+    const store = await seeded();
+    const r = await store.update((db) => reserveOrder(db, order, payerCtx(BUYER)));
+    assert.ok(r.ok);
+    const out = await store.update((db) => applyPaidOrder(db, r.intent.id, order, settlement({ payer: STRANGER })));
+    assert.equal(out.created, null);
+    assert.ok(out.conflict);
+    const db = await store.read();
+    assert.equal(db.cases.filter((c) => c.retestOfCaseId === "case_1").length, 0);
+    assert.equal(db.paymentIntents[0].status, "refund_owed");
   });
 
   it("once the first retest is open, the free precheck refuses before a 402 is even issued", async () => {
