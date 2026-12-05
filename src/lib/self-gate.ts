@@ -64,7 +64,7 @@ export function getSelfVerifier(): SelfAgentVerifier {
   return verifier;
 }
 
-async function readHumanProofOnChain(agentId: bigint) {
+export async function readHumanProofOnChain(agentId: bigint) {
   const client = getCeloPublicClient();
   const [hasHumanProof, isProofFresh] = await Promise.all([
     client.readContract({ address: CONTRACTS.selfAgentRegistry, abi: SELF_REGISTRY_PROOF_ABI, functionName: "hasHumanProof", args: [agentId] }),

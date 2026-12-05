@@ -87,6 +87,11 @@ export function checkPlatform(db: Database, m: Manifest): { ok: true } | { ok: f
 export function recordSubmission(db: Database, m: Manifest, tester: VerifiedTester, clipUrl: string): { run: TestRun; submission: Submission } | { conflict: string } {
   const c = db.cases.find((x) => x.id === m.jobId);
   if (!c) return { conflict: "Case disappeared" };
+  // Re-checked inside the atomic store update: two testers whose uploads passed
+  // checkJob at the same time cannot both land on one order, and a late upload
+  // cannot reopen an order that was already accepted or paid.
+  if (c.status !== "open" && c.status !== "claimed") return { conflict: `Case ${c.id} is ${c.status}: another recording was already submitted` };
+  if (db.payouts.some((p) => p.caseId === c.id)) return { conflict: `Case ${c.id} already has an accepted recording` };
   const kind: TestRun["kind"] = c.retestOfCaseId ? "retest" : "first_attempt";
   const already = db.runs.find((r) => r.caseId === c.id && r.humanNullifier === tester.humanNullifier && r.status !== "rejected" && r.status !== "expired");
   if (already && db.submissions.some((s) => s.runId === already.id)) return { conflict: "This human already submitted a recording for this case" };

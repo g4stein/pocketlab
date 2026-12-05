@@ -26,6 +26,7 @@ import { isCaseUnlockedFor } from "@/lib/server/bench";
 import { completedRecording, type FlowError } from "@/lib/server/paid-flows";
 import { sameAddress } from "@/lib/server/payment-intents";
 import { defaultReadAllowance, PartialSettlementError, settleTextilePayout, type SettleDeps } from "@/lib/server/textile-settle";
+import { readHumanProofOnChain } from "@/lib/self-gate";
 import { newId, type Database, type Payout, type Store } from "@/lib/store";
 import { defaultTextileDeps, TextileError } from "@/lib/textile-fx";
 
@@ -34,10 +35,23 @@ export const PAYOUT_LEASE_MS = 5 * 60_000;
 
 export interface PayoutDeps extends SettleDeps {
   altana: AltanaRuntimeDeps;
+  /** Self registry read, repeated right before paying: a tester whose proof went stale is not paid. */
+  readHumanProof: (agentId: bigint) => Promise<{ hasHumanProof: boolean; isProofFresh: boolean }>;
 }
 
 export function defaultPayoutDeps(): PayoutDeps {
-  return { altana: defaultAltanaDeps(), textile: defaultTextileDeps(), readAllowance: defaultReadAllowance };
+  return { altana: defaultAltanaDeps(), textile: defaultTextileDeps(), readAllowance: defaultReadAllowance, readHumanProof: readHumanProofOnChain };
+}
+
+/** Thrown before anything is sent when the tester's Self proof is missing or stale at payout time. */
+export class TesterProofError extends Error {
+  constructor(
+    message: string,
+    readonly code: "SELF_PROOF_STALE" | "RPC_ERROR",
+  ) {
+    super(message);
+    this.name = "TesterProofError";
+  }
 }
 
 export type AcceptOutcome = { ok: true; payout: Payout; execute: boolean } | { ok: false; error: FlowError };
@@ -66,7 +80,15 @@ export function acceptSubmission(db: Database, args: { orderId: string; submissi
   const run = rec.run;
   const at = new Date(args.nowMs).toISOString();
   const lease = new Date(args.nowMs + PAYOUT_LEASE_MS).toISOString();
-  const existing = db.payouts.find((p) => p.runId === run.id);
+  // One payout per funded order, whatever run or submission it was for. The
+  // first accepted submission is locked in: no other recording can be paid.
+  const existing = db.payouts.find((p) => p.caseId === c.id);
+  if (existing && existing.submissionId !== rec.sub.id) {
+    return {
+      ok: false,
+      error: { status: 409, code: "CONFLICT", message: `Order ${c.id} already accepted submission ${existing.submissionId} (payout ${existing.status}). One funded order pays one tester once.` },
+    };
+  }
 
   if (existing) {
     switch (existing.status) {
@@ -121,6 +143,7 @@ function classify(err: unknown, swapTxHash?: Payout["swapTxHash"]): Finish {
     return { status: safe ? "partial" : "needs_review", swapTxHash: err.swapTxHash, error: { code: "PARTIAL_SETTLEMENT", message } };
   }
   if (swapTxHash) return preBroadcast ? { status: "partial", swapTxHash, error: { code: "PAYOUT_FAILED", message } } : { status: "needs_review", swapTxHash, error: { code: "UPSTREAM_ERROR", message } };
+  if (err instanceof TesterProofError) return { status: "failed", error: { code: err.code, message } };
   if (err instanceof AltanaRefusalError) return { status: "failed", error: { code: err.refusal.code, message } };
   if (err instanceof AltanaConfigError) return { status: "failed", error: { code: "CONFIG_REQUIRED", message } };
   if (err instanceof TextileError) return { status: "failed", error: { code: err.code, message } };
@@ -168,6 +191,7 @@ export async function executePayout(store: Store, payoutId: string, makeDeps: ()
   const meta = { payoutId: p.id, submissionId: p.submissionId };
   const swap = db.receipts.find((r) => r.kind === "textile_swap" && r.runId === p.runId && r.txHash && r.meta?.buyToken === p.token);
   try {
+    await assertTesterStillVerified(db, p, deps);
     if (p.token === "USDT") {
       const r = await executeScopedTokenPayout({ token: "USDT", to: p.recipient, amountAtomic: p.amountUsdt, caseId: p.caseId, runId: p.runId, meta: { detail: "Tester payout · USD₮", ...meta } }, deps.altana);
       return finish(store, payoutId, { status: "paid", payoutTxHash: r.txHash }, nowMs());
@@ -185,6 +209,28 @@ export async function executePayout(store: Store, payoutId: string, makeDeps: ()
     return finish(store, payoutId, { status: "paid", swapTxHash: r.swap.txHash, payoutTxHash: r.payout.txHash, receivedAtomic: r.swap.received, ...(r.ripioUrl ? { ripioUrl: r.ripioUrl } : {}) }, nowMs());
   } catch (err) {
     return finish(store, payoutId, classify(err, swap?.txHash), nowMs());
+  }
+}
+
+/**
+ * The Self gate checked the tester when they submitted. Proofs expire, so the
+ * registry is read again right before money moves. Nothing is sent otherwise,
+ * and the payout stays retryable once the tester refreshes their proof.
+ */
+async function assertTesterStillVerified(db: Database, p: Payout, deps: PayoutDeps): Promise<void> {
+  const run = db.runs.find((r) => r.id === p.runId);
+  if (!run?.selfAgentId) throw new TesterProofError("The run has no Self agent id, so the tester cannot be re-checked.", "SELF_PROOF_STALE");
+  let proof: { hasHumanProof: boolean; isProofFresh: boolean };
+  try {
+    proof = await deps.readHumanProof(BigInt(run.selfAgentId));
+  } catch {
+    throw new TesterProofError("Could not read the tester's Self proof from Celo. Nothing was sent; accept again to retry.", "RPC_ERROR");
+  }
+  if (!proof.hasHumanProof || !proof.isProofFresh) {
+    throw new TesterProofError(
+      proof.hasHumanProof ? "The tester's Self proof expired after they submitted. Nothing was sent; the tester refreshes it in the Self app, then accept again." : "The tester's agent has no human proof on the Self registry. Nothing was sent.",
+      "SELF_PROOF_STALE",
+    );
   }
 }
 
