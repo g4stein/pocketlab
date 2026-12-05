@@ -39,12 +39,12 @@ export function Pill({
   );
 }
 
-/** PREVIEW — NO MAINNET TX vs VERIFIED MAINNET CASE vs UNFUNDED. */
-export function SourceBadge({ source, fundedOnchain }: { source: "preview" | "store"; fundedOnchain: boolean }) {
+/** SAMPLE (no mainnet tx) vs VERIFIED MAINNET CASE vs UNFUNDED. `previewText` relabels the sample (e.g. "Practice · not paid"). */
+export function SourceBadge({ source, fundedOnchain, previewText }: { source: "preview" | "store"; fundedOnchain: boolean; previewText?: string }) {
   if (source === "preview") {
     return (
       <Pill tone="warn" dot mono>
-        PREVIEW — NO MAINNET TX
+        {previewText ?? "SAMPLE · NOT PAID · NO MAINNET TX"}
       </Pill>
     );
   }
@@ -62,9 +62,9 @@ export function SourceBadge({ source, fundedOnchain }: { source: "preview" | "st
   );
 }
 
-export function Status({ tone, children }: { tone: "ok" | "bad" | "warn" | "idle"; children: ReactNode }) {
+export function Status({ tone, children, className = "" }: { tone: "ok" | "bad" | "warn" | "idle"; children: ReactNode; className?: string }) {
   return (
-    <span className={`status ${tone === "warn" ? "" : tone}`}>
+    <span className={`status ${tone === "warn" ? "" : tone} ${className}`}>
       <i aria-hidden />
       {children}
     </span>
@@ -224,54 +224,47 @@ export function PageHead({ no, kicker, title, muted, sub, aside }: { no: string;
 }
 
 const PROOF_TITLE: Record<AltanaProofPublic["code"], string> = {
-  OVER_CAP_REVERT: "Over-cap payment refused",
-  ALLOWLIST_REVERT: "Off-allowlist call refused",
-  SESSION_REVOKED: "Payment refused: session revoked",
-  SESSION_EXPIRED: "Payment refused: session expired",
-  RELAY_ERROR: "Relay error",
+  OVER_CAP_REVERT: "Payment over the cap was refused",
+  ALLOWLIST_REVERT: "Call to a contract off the allowlist was refused",
+  SESSION_REVOKED: "Payment refused: the session was revoked",
+  SESSION_EXPIRED: "Payment refused: the session expired",
+  RELAY_ERROR: "The relay returned an error",
 };
+
+/** One technical line: label and value on their own line, wrapping anywhere so long revert strings stay inside the card. */
+function TechLine({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <dt className="text-ink-3">{k}</dt>
+      <dd className="text-ink-2">{children}</dd>
+    </div>
+  );
+}
 
 /** Relay-simulation evidence that the session key was stopped. Never shows a tx hash: none exists. */
 export function ProofNote({ proof, fresh }: { proof: AltanaProofPublic; fresh?: boolean }) {
+  const title = PROOF_TITLE[proof.code];
   return (
-    <div role="status" className="rounded-xl border border-fail/40 bg-fail-tint px-4 py-3 text-[14px] leading-relaxed text-ink">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="label text-fail!">
-          {proof.code} · {PROOF_TITLE[proof.code]}
-        </span>
-        <span className="font-mono text-[11px] tracking-[0.02em] text-ink-3 uppercase">{proof.label}</span>
-      </div>
-      <dl className="mt-2 grid gap-1 font-mono text-[12px] text-ink-2">
-        <div>
-          <dt className="inline text-ink-3">attempted </dt>
-          <dd className="inline">{formatToken(proof.attemptedAmount, proof.token)}</dd>
-          {proof.headroom !== null && (
-            <>
-              <dt className="inline text-ink-3"> · headroom </dt>
-              <dd className="inline">{formatToken(proof.headroom, proof.token)}</dd>
-            </>
-          )}
-        </div>
-        <div>
-          <dt className="inline text-ink-3">altana </dt>
-          <dd className="inline">{proof.altanaCode}</dd>
-          {proof.revertName && <dd className="inline"> · {proof.revertName}</dd>}
-          {proof.selector && <dd className="inline"> ({proof.selector})</dd>}
-        </div>
-        {proof.relayMessage && (
-          <div className="truncate" title={proof.relayMessage}>
-            <dt className="inline text-ink-3">relay </dt>
-            <dd className="inline">{proof.relayMessage}</dd>
-          </div>
-        )}
-        <div>
-          <dt className="inline text-ink-3">at </dt>
-          <dd className="inline">
-            {proof.createdAt.replace("T", " ").slice(0, 19)} UTC · {proof.source === "server" ? "server" : "owner script"}
-            {fresh === false ? " · cached" : ""}
-          </dd>
-        </div>
-      </dl>
+    <div role="status" className="min-w-0 rounded-xl border border-fail/40 bg-fail-tint px-4 py-3 text-[14px] leading-relaxed text-ink">
+      <p className="font-medium text-fail">{title}</p>
+      <p className="mt-1 text-[13px] text-ink-2">
+        Tried {formatToken(proof.attemptedAmount, proof.token)}
+        {proof.headroom !== null && <> with {formatToken(proof.headroom, proof.token)} of headroom left</>}. {proof.label.replace(/^./, (c) => c.toUpperCase())}.
+      </p>
+      <p className="mt-1 text-[12px] text-ink-3">
+        {proof.createdAt.replace("T", " ").slice(0, 19)} UTC · {proof.source === "server" ? "server" : "owner script"}
+        {fresh === false ? " · cached" : ""}
+      </p>
+      <details className="mt-2 min-w-0">
+        <summary className="cursor-pointer text-[13px] text-ink-2 underline decoration-line-2 underline-offset-3">{title} · technical details</summary>
+        <dl className="mt-2 grid min-w-0 gap-1.5 font-mono text-[12px]">
+          <TechLine k="code">{proof.code}</TechLine>
+          <TechLine k="altana">{proof.altanaCode}</TechLine>
+          {proof.revertName && <TechLine k="revert">{proof.revertName}</TechLine>}
+          {proof.selector && <TechLine k="selector">{proof.selector}</TechLine>}
+          {proof.relayMessage && <TechLine k="relay">{proof.relayMessage}</TechLine>}
+        </dl>
+      </details>
     </div>
   );
 }

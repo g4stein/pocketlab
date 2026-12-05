@@ -222,6 +222,7 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
             {report.recording.device.model ?? report.recording.device.platform} · {timecode(report.recording.durationSec)}
             {report.notes ? ` · ${report.notes}` : ""}
           </span>
+          <span className="text-[12px] text-ink-3">Unlisted: the link is only given to the buyer who paid to unlock it; it is not access-controlled.</span>
         </div>
       )}
 

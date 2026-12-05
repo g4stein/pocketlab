@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, type KeyboardEvent } from "react";
 
-import { BuyerIllo, JudgeIllo, TesterIllo } from "@/components/illos/PocketIllos";
+import { BuyerIllo, TesterIllo } from "@/components/illos/PocketIllos";
 import { Illo } from "@/components/illos/Illo";
 
 const ROLES = [
@@ -14,7 +14,7 @@ const ROLES = [
     title: "Commission one task on one release",
     href: "/order",
     cta: "Open the order console",
-    body: "Your agent posts a release URL, one user task and a device profile, then pays over x402 in USD₮ from an Altana session with a spend cap. After you ship the fix, one click re-hires the same tester.",
+    body: "You or your agent post a release URL, one user task and a device profile, then pay over x402 in USD₮, USDC or USA₮ from your own wallet. After you ship a fix, one click orders a retest from the same person.",
     Art: BuyerIllo,
     art: "Isometric: a buyer agent sends a USD₮ coin to a phone on a stand.",
   },
@@ -27,16 +27,6 @@ const ROLES = [
     body: "Pick an open bounty, record your screen on a real phone (Android or iPhone) and mark where it broke. Self Agent ID proves you are one person, and the payout lands in USD₮ or a local stablecoin through Textile FX.",
     Art: TesterIllo,
     art: "Isometric: a phone records its screen and uploads, and a coin appears on the payout tray.",
-  },
-  {
-    id: "judge",
-    label: "Hackathon judge",
-    title: "Audit every claim on one screen",
-    href: "/verify",
-    cta: "Open the judge verifier",
-    body: "One wallet, its ERC-8004 identity, the Self gate's file:line, the Altana session and its revoke tx, and the Textile FX receipts. Paste any Celo tx hash to check its ERC-8021 tag, or copy the curl commands.",
-    Art: JudgeIllo,
-    art: "Isometric: a scanner reads a ledger sheet and a check mark appears.",
   },
 ];
 
@@ -90,10 +80,10 @@ export function Roles() {
       <div className="wrap chapter-grid">
         <header className="chapter-head">
           <p className="chapter-no">
-            <span>04</span>Built for three roles
+            <span>04</span>Built for two roles
           </p>
           <h2>
-            One bench, <span className="muted">three people who need it.</span>
+            One bench, <span className="muted">two people who need it.</span>
           </h2>
           <div className="tablist" role="tablist" aria-label="Roles">
             {ROLES.map((r, i) => (

@@ -8,6 +8,7 @@ import type { BenchCase, BenchReceiptLine } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG } from "@/lib/celo-config";
 import { useNow } from "@/lib/client/use-clock";
 import { addressUrl, formatToken, truncateMiddle } from "@/lib/format";
+import { isPaymentLine } from "@/lib/release-verdict";
 
 const REREAD_MS = 20_000;
 
@@ -18,6 +19,17 @@ function ago(now: number, iso: string | null) {
   if (s < 5400) return `${Math.round(s / 60)}m ago`;
   if (s < 129600) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
+}
+
+const CHIP = "shrink-0 whitespace-nowrap";
+
+/** The tag chip: payouts carry an ERC-8021 tag; x402 settlements carry none (credited via PayTo); a revoke is a session event. */
+function TagChip({ line }: { line: BenchReceiptLine }) {
+  if (!isPaymentLine(line)) return <Status tone="idle" className={CHIP}>session event · not a payment</Status>;
+  if (line.kind?.startsWith("x402")) return <Status tone="idle" className={CHIP}>x402 · credited via PayTo</Status>;
+  if (line.attributionVerified === true) return <Status tone="ok" className={CHIP}>tag OK</Status>;
+  if (line.attributionVerified === false) return <Status tone="bad" className={CHIP}>untagged</Status>;
+  return <Status tone="idle" className={CHIP}>tag unchecked</Status>;
 }
 
 function Row({ line, now }: { line: BenchReceiptLine; now: number }) {
@@ -47,14 +59,14 @@ function Row({ line, now }: { line: BenchReceiptLine; now: number }) {
           </span>
         </span>
       </th>
-      <td>{line.amount ? formatToken(line.amount, line.token) : "—"}</td>
+      <td data-label="Amount">{line.amount ? formatToken(line.amount, line.token) : "—"}</td>
       <td className="is-live">
-        <span className="grid gap-1.5">
+        <span className="grid min-w-0 gap-1.5">
           <TxRef hash={line.txHash} compact />
           {line.txHash && (
-            <span className="flex flex-wrap items-center gap-2">
-              {settledAgo && <span className={`tick ${fresh ? "fresh" : ""}`}>{settledAgo}</span>}
-              {line.attributionVerified === true ? <Status tone="ok">tag OK</Status> : line.attributionVerified === false ? <Status tone="bad">untagged</Status> : <Status tone="idle">tag unchecked</Status>}
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              {settledAgo && <span className={`tick ${CHIP} ${fresh ? "fresh" : ""}`}>{settledAgo}</span>}
+              <TagChip line={line} />
             </span>
           )}
         </span>
@@ -67,8 +79,10 @@ export function Ledger({ benchCase, readAt, refresh }: { benchCase: BenchCase; r
   const now = useNow();
   const ref = useRef<HTMLDivElement>(null);
   const lines = benchCase.receipts;
-  const settled = lines.filter((l) => l.txHash).length;
-  const tagged = lines.filter((l) => l.attributionVerified === true).length;
+  // Payment counts leave out session events (an Altana revoke moves no money).
+  const payments = lines.filter(isPaymentLine);
+  const settled = payments.filter((l) => l.txHash).length;
+  const tagged = payments.filter((l) => l.attributionVerified === true).length;
   const isPreview = benchCase.source === "preview";
 
   // Re-read the store every 20 s, only while the ledger is on screen.
@@ -100,7 +114,11 @@ export function Ledger({ benchCase, readAt, refresh }: { benchCase: BenchCase; r
           <RefreshCw size={14} aria-hidden /> Re-read
         </button>
       </div>
-      <div className="compare">
+      <p className="sm:hidden">
+        {settled === payments.length && payments.length > 0 ? <Status tone="ok">All payments settled</Status> : <Status tone="warn">{isPreview ? "Sample" : "Awaiting"}</Status>}
+      </p>
+      {/* Below 640 px the table stacks into one card per step (see .compare.stack-sm in globals.css). */}
+      <div className="compare stack-sm">
         <table>
           <caption className="sr-only">Settlement steps for this case and their Celo mainnet transactions</caption>
           <thead>
@@ -113,7 +131,7 @@ export function Ledger({ benchCase, readAt, refresh }: { benchCase: BenchCase; r
               <th scope="col" className="is-live">
                 <span className="col-name">Celo mainnet</span>
                 <span className="mt-2 inline-flex">
-                  {settled === lines.length && lines.length > 0 ? <Status tone="ok">All settled</Status> : <Status tone="warn">{isPreview ? "Preview" : "Awaiting"}</Status>}
+                  {settled === payments.length && payments.length > 0 ? <Status tone="ok">All payments settled</Status> : <Status tone="warn">{isPreview ? "Sample" : "Awaiting"}</Status>}
                 </span>
                 <span className="col-note">Celoscan link and ERC-8021 decode.</span>
               </th>
@@ -132,20 +150,20 @@ export function Ledger({ benchCase, readAt, refresh }: { benchCase: BenchCase; r
           </tbody>
           <tfoot>
             <tr>
-              <th scope="row">Steps settled on mainnet</th>
+              <th scope="row">Payments settled on mainnet</th>
               <td>
                 <span className="score">
-                  {settled}/{lines.length}
+                  {settled}/{payments.length}
                 </span>
                 <span className="meter" aria-hidden>
-                  <i style={{ ["--v" as string]: lines.length ? settled / lines.length : 0 }} />
+                  <i style={{ ["--v" as string]: payments.length ? settled / payments.length : 0 }} />
                 </span>
               </td>
               <td className="is-live">
                 <span className="score">{tagged}</span>
                 <span className="mt-1 block font-mono text-[12px] text-ink-3">tagged {CELO_ATTRIBUTION_TAG}</span>
                 <span className="meter" aria-hidden>
-                  <i style={{ ["--v" as string]: lines.length ? tagged / lines.length : 0 }} />
+                  <i style={{ ["--v" as string]: payments.length ? tagged / payments.length : 0 }} />
                 </span>
               </td>
             </tr>

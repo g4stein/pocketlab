@@ -7,6 +7,7 @@ import type {
   BenchReceiptLine,
   BenchRun,
   NetworkProfile,
+  ReceiptRun,
 } from "@/lib/bench-model";
 import { ripioRampUrl } from "@/lib/ripio";
 import type { Database, QACase, ReceiptEvent, TestRun } from "@/lib/store";
@@ -54,7 +55,7 @@ export interface BenchViewOptions {
   unpaidUnlocked?: boolean;
 }
 
-export const LOCKED_FAILURE_LABEL = "Private · buyer unlocks over x402";
+export const LOCKED_FAILURE_LABEL = "Withheld · the buyer unlocks it over x402";
 
 /**
  * True when `address` paid the x402 unlock for this order. An unlock is private
@@ -138,7 +139,10 @@ const TITLE: Record<ReceiptEvent["kind"], string> = {
   altana_execute: "Altana session call",
 };
 
-export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptLine {
+/** Step suffix per run label; an earlier retest never reads as "RUN #02". */
+const RUN_STEP: Record<ReceiptRun, string> = { "RUN #01": "RUN #01", "RUN #02": "RUN #02", "EARLIER RETEST": "RETEST (earlier)" };
+
+export function toReceiptLine(r: ReceiptEvent, runLabel?: ReceiptRun): BenchReceiptLine {
   const rampUrl = r.kind === "payout_transfer" && r.txHash
     ? ripioRampUrl({ token: r.token, amount: r.amount, address: r.to })
     : null;
@@ -146,10 +150,9 @@ export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptL
   return {
     id: r.id,
     kind: r.kind,
-    ...(perRun && (runLabel === "RUN #01" || runLabel === "RUN #02") ? { run: runLabel } : {}),
-    step: runLabel && (r.kind === "x402_payment_received" || r.kind === "x402_unlock_received" || r.kind === "payout_transfer")
-      ? `${STEP_LABEL[r.kind]} · ${runLabel}`
-      : STEP_LABEL[r.kind],
+    ...(perRun && runLabel ? { run: runLabel } : {}),
+    ...(r.caseId ? { caseId: r.caseId } : {}),
+    step: perRun && runLabel ? `${STEP_LABEL[r.kind]} · ${RUN_STEP[runLabel]}` : STEP_LABEL[r.kind],
     title: TITLE[r.kind],
     detail: r.meta?.detail,
     token: r.token,
@@ -162,6 +165,18 @@ export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptL
     to: (r.kind === "textile_swap" ? r.meta?.recipient : r.to) ?? r.to ?? null,
     createdAt: r.createdAt,
   };
+}
+
+/** The original case's receipts are Run #01, the shown (latest) retest's are Run #02, older retests are earlier retests. */
+function runLabelFor(caseId: string | undefined, originalId: string, shownRetestId: string | undefined): ReceiptRun {
+  if (caseId === originalId) return "RUN #01";
+  return shownRetestId && caseId === shownRetestId ? "RUN #02" : "EARLIER RETEST";
+}
+
+/** Keeps the first line per receipt id (a receipt can be reachable twice, e.g. a revoke tied to a case). */
+function dedupeById(lines: BenchReceiptLine[]): BenchReceiptLine[] {
+  const seen = new Set<string>();
+  return lines.filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)));
 }
 
 export function listBenchCases(db: Database, opts: BenchViewOptions = {}): BenchCase[] {
@@ -177,7 +192,7 @@ export function listBenchCases(db: Database, opts: BenchViewOptions = {}): Bench
       const caseReceipts = db.receipts
         .filter((r) => r.caseId && caseIds.has(r.caseId))
         .sort(byCreatedAt)
-        .map((r) => toReceiptLine(r, r.caseId === c.id ? "RUN #01" : "RUN #02"));
+        .map((r) => toReceiptLine(r, runLabelFor(r.caseId, c.id, retest?.id)));
       const revoke = db.receipts
         .filter((r) => r.kind === "altana_session_revoked" && r.createdAt >= c.createdAt)
         .sort(byCreatedAt)
@@ -201,7 +216,8 @@ export function listBenchCases(db: Database, opts: BenchViewOptions = {}): Bench
         status: retest?.status ?? c.status,
         before: firstRun ? toBenchRun(db, c, firstRun, "RUN #01", opts) : null,
         after: retest && retestRun ? toBenchRun(db, retest, retestRun, "RUN #02", opts, firstRun) : null,
-        receipts: revoke ? [...caseReceipts, toReceiptLine(revoke)] : caseReceipts,
+        // The revoke is a session event shown for context, never a payment of this case.
+        receipts: dedupeById(revoke ? [...caseReceipts, toReceiptLine(revoke)] : caseReceipts),
         createdAt: c.createdAt,
       };
     })

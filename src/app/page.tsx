@@ -22,7 +22,7 @@ export default function HomePage() {
                 Order a test
               </Link>
               <Link className="btn ghost" href="/verify">
-                Open the judge view
+                Verify evidence
                 <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
               </Link>
             </div>

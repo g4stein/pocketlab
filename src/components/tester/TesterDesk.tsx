@@ -14,8 +14,8 @@ import { signAgentRequest } from "@/lib/client/self-tester";
 import { useCases } from "@/lib/client/use-cases";
 import { detectDevice, type DetectedDevice } from "@/lib/client/device";
 import { formatToken, isAddress, networkLabel, platformLabel, timecode, viewportLabel } from "@/lib/format";
-import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
 import { isRipioToken } from "@/lib/ripio";
+import { PRACTICE_LABEL, switchNeedsConfirm, testerDeskView } from "@/lib/tester-desk";
 import { CLIP_EXT, MAX_CLIP_BYTES, MAX_MULTIPART_BYTES_ON_VERCEL, type ClipMime } from "@/lib/video";
 
 async function sha256Hex(file: File): Promise<string> {
@@ -81,31 +81,32 @@ type Slip =
 const toApiError = (status: number, body: unknown): ApiError =>
   body && typeof body === "object" && "code" in body && "message" in body ? (body as ApiError) : { ok: false, code: "INTERNAL", message: `HTTP ${status}` };
 
-export function TesterDesk() {
-  const { cases, loading } = useCases();
-  // Live bounties first; the scripted sample is listed last and never counted as open.
-  const live: BenchCase[] = cases.filter((c) => c.status === "open");
-  const bounties: BenchCase[] = [...live, CALIBRATION_PREVIEW];
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const bounty = bounties.find((b) => b.id === selectedId) ?? live[0] ?? CALIBRATION_PREVIEW;
-  const isPreview = bounty.source === "preview";
+interface WorkspaceProps {
+  bounty: BenchCase;
+  isPreview: boolean;
+  device: DetectedDevice | null;
+  identity: TesterIdentity;
+  payoutAddress: string;
+  setPayoutAddress: (v: string) => void;
+  /** True while a recording is picked for this job and not yet submitted. */
+  onDirty: (dirty: boolean) => void;
+}
+
+/**
+ * Everything bound to one job: the clip, outcome, failure timestamp, payout
+ * currency, quote and submission result. The desk mounts it with `key={job.id}`,
+ * so switching jobs starts from a clean slate and nothing stale shows.
+ */
+function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setPayoutAddress, onDirty }: WorkspaceProps) {
   // A retest is its own case: submissions go to it, not to the original (which is already paid).
   const jobId = bounty.retestCaseId ?? bounty.id;
-  const [device, setDevice] = useState<DetectedDevice | null>(null);
-  useEffect(() => {
-    let alive = true;
-    detectDevice().then((d) => alive && setDevice(d));
-    return () => {
-      alive = false;
-    };
-  }, []);
   // A live run must come from a phone that matches the bounty's platform.
   const deviceProblem: string | null = isPreview || !device
     ? null
     : !device.isPhone
       ? `This looks like ${device.label}. Open this page on your phone: PocketLab pays only for runs recorded on a real phone.`
       : bounty.device.platform !== "any" && device.platform !== bounty.device.platform
-        ? `This bounty needs ${platformLabel(bounty.device.platform)}; you are on ${platformLabel(device.platform ?? "any")}.`
+        ? `This job needs ${platformLabel(bounty.device.platform)}; you are on ${platformLabel(device.platform ?? "any")}.`
         : null;
 
   const [clip, setClip] = useState<{ url: string; name: string; size: number; file: File } | null>(null);
@@ -115,11 +116,9 @@ export function TesterDesk() {
   const [failAt, setFailAt] = useState(0);
   const [failLabel, setFailLabel] = useState("");
   const [token, setToken] = useState<TokenSymbol>("USDT");
-  const [payoutAddress, setPayoutAddress] = useState("");
   const [quote, setQuote] = useState<{ token: TokenSymbol; state: "loading" | ApiError | TextileQuoteResponse } | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [identity, setIdentity] = useState<TesterIdentity>({ agent: null, agentId: null, verified: false });
   const urlRef = useRef<string | null>(null);
 
   useEffect(
@@ -134,6 +133,7 @@ export function TesterDesk() {
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = null;
     setDuration(null);
+    onDirty(false);
     if (!file) return setClip(null);
     if (!/^video\/(mp4|webm)$/.test(file.type)) {
       setClip(null);
@@ -147,6 +147,7 @@ export function TesterDesk() {
     const url = URL.createObjectURL(file);
     urlRef.current = url;
     setClip({ url, name: file.name, size: file.size, file });
+    onDirty(true);
   }
 
   /** Live Textile FX RFQ v2 preview (keyless, indicative; nothing is reserved). */
@@ -172,11 +173,11 @@ export function TesterDesk() {
       setSlip({
         kind: "preview",
         lines: [
-          ["Bounty", bounty.title.replace("[CALIBRATION PREVIEW] ", "")],
+          ["Job", `${PRACTICE_LABEL} · ${bounty.title.replace(/^Sample:\s*/, "")}`],
           ["Clip", `${clip?.name} · ${duration ? timecode(duration) : "—"}`],
           ["Outcome", outcome === "bug" ? `Bug found @ ${timecode(failAt)} · ${failLabel.trim()}` : "Passed"],
-          ["Payout", `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? "" : ` to ${TOKENS[token].displaySymbol} via Textile FX`} (sample, not paid)`],
-          ["Mainnet tx", "None · sample run, nothing is paid"],
+          ["Reward", "None · practice job, nothing is paid or owed"],
+          ["Mainnet tx", "None · practice run"],
         ],
       });
       return;
@@ -241,12 +242,14 @@ export function TesterDesk() {
       }
       const body = (await res.json().catch(() => null)) as { ok?: boolean; submission?: { id: string; verdict: string } } | null;
       if (res.ok && body?.submission) {
+        onDirty(false);
         setSlip({
           kind: "done",
           submissionId: body.submission.id,
           verdict: body.submission.verdict,
           agentId: identity.agentId,
-          payoutLine: `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? " in USD₮" : ` as ${TOKENS[token].displaySymbol} via Textile FX`} to ${payoutAddress.slice(0, 6)}…${payoutAddress.slice(-4)}`,
+          // A local-currency amount is fixed by a firm Textile FX quote at payout time; the quote shown before was indicative.
+          payoutLine: `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? " in USD₮" : ` converted to ${TOKENS[token].displaySymbol} via Textile FX at payout time (the earlier quote was indicative)`} to ${payoutAddress.slice(0, 6)}…${payoutAddress.slice(-4)}`,
         });
       } else setSlip({ kind: "error", error: toApiError(res.status, body) });
     } catch (err) {
@@ -257,70 +260,7 @@ export function TesterDesk() {
   }
 
   return (
-    <div className="wrap pb-16">
-      <PageHead
-        no="03"
-        kicker="Tester desk · mobile"
-        title="Record the run."
-        muted="Get paid in your currency."
-        sub="Pick a bounty, run the task on your phone while it records the screen, and mark where it broke. One first-attempt reward per person."
-      />
-
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <div className="grid min-w-0 content-start gap-6">
-          <Step n="1" title="Open QA bounties" aside={<span className="label">{loading ? "loading…" : `${live.length} open`}</span>}>
-            <ul role="radiogroup" aria-label="Open bounties" className="grid gap-3">
-              {bounties.map((b) => {
-                const active = b.id === bounty.id;
-                return (
-                  <li key={b.id}>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => {
-                        setSelectedId(b.id);
-                        setSlip(null);
-                      }}
-                      className={`grid w-full gap-2 rounded-xl border p-4 text-left transition-colors ${
-                        active ? "border-line-2 bg-bg shadow-[inset_3px_0_0_var(--accent)]" : "border-line hover:bg-bg-2"
-                      }`}
-                    >
-                      <span className="flex items-start justify-between gap-3">
-                        <span className="leading-snug font-medium">
-                          {b.retestCaseId && <span className="label mr-2 text-accent-ink!">Post-fix retest</span>}
-                          {b.title}
-                        </span>
-                        <span className="score shrink-0 text-[20px]!">{formatToken(b.rewardUsdt)}</span>
-                      </span>
-                      <span className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
-                        Target: {platformLabel(b.device.platform)} · {viewportLabel(b.device.viewport)} · {networkLabel(b.device.network)}
-                        <SourceBadge source={b.source} fundedOnchain={b.fundedOnchain} />
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="mt-4 rounded-xl bg-bg-2 p-4 text-[15px] leading-snug">
-              <span className="label mr-2">Task</span>
-              {bounty.task}
-            </p>
-          </Step>
-
-          <Step n="2" title="Self Agent ID" aside={identity.verified ? <Status tone="ok">Verified</Status> : undefined}>
-            <SelfIdentity payoutAddress={payoutAddress} onPayoutAddress={setPayoutAddress} onChange={setIdentity} />
-            <p className="mt-3 text-[14px] text-ink-2">One first-attempt reward per person: a second agent of the same person shares the same slot.</p>
-          </Step>
-
-          <div className="panel-art hidden lg:block">
-            <Illo label="Isometric: a phone records its screen and uploads, and a coin appears on the payout tray.">
-              <TesterIllo />
-            </Illo>
-          </div>
-        </div>
-
-        <div className="grid min-w-0 content-start gap-6">
+    <div className="grid min-w-0 content-start gap-6">
           <Step n="3" title="Screen recording">
             <label className="relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line-2 bg-bg p-5 text-center transition-colors hover:bg-bg-2">
               <input type="file" accept="video/mp4,video/webm" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
@@ -442,7 +382,9 @@ export function TesterDesk() {
                 <span className="text-[13px] text-ink-3">{FIAT_NAME[TOKENS[token].fiat]}</span>
               </div>
               {token === "USDT" ? (
-                <span className="text-[15px]">{formatToken(bounty.rewardUsdt)}, paid as USD₮ with no conversion.</span>
+                <span className="text-[15px]">
+                  {isPreview ? "Practice job: nothing is paid." : `${formatToken(bounty.rewardUsdt)} in USD₮ with no conversion, sent when the buyer accepts your run.`}
+                </span>
               ) : qs === "loading" ? (
                 <span className="text-[15px] text-warn">Requesting a quote…</span>
               ) : qs && qs.ok ? (
@@ -452,7 +394,7 @@ export function TesterDesk() {
               ) : null}
             </div>
             <label className="mt-4 grid gap-2">
-              <span className="label">Payout address {isPreview && <span className="tracking-normal normal-case">· optional in preview</span>}</span>
+              <span className="label">Payout address {isPreview && <span className="tracking-normal normal-case">· optional in practice</span>}</span>
               <input
                 className="field field-mono"
                 value={payoutAddress}
@@ -472,7 +414,7 @@ export function TesterDesk() {
 
           <div className="grid gap-3">
             <button type="button" onClick={submit} disabled={!canSubmit || Boolean(busy)} className="btn h-14! w-full text-[16px]!">
-              {busy ?? (isPreview ? "Submit · preview receipt" : "Submit recording")}
+              {busy ?? (isPreview ? "Submit · practice receipt (not paid)" : "Submit recording")}
             </button>
             {deviceProblem && (
               <p role="alert" className="rounded-xl border border-warn/40 bg-bg-2 p-3 text-center text-[14px] text-warn">
@@ -505,7 +447,7 @@ export function TesterDesk() {
                     ["Submission", slip.submissionId],
                     ["Verdict", slip.verdict],
                     ["Tester", slip.agentId ? `Self Agent ID #${slip.agentId}` : "—"],
-                    ["Payout", `${slip.payoutLine}, sent automatically when the buyer accepts your run`],
+                    ["Payout", `${slip.payoutLine}, sent automatically when the buyer accepts your run. Not paid yet.`],
                   ].map(([k, v]) => (
                     <div key={k} className="grid grid-cols-[96px_1fr] gap-3 border-t border-line pt-2">
                       <dt className="label pt-0.5">{k}</dt>
@@ -518,8 +460,8 @@ export function TesterDesk() {
             {slip?.kind === "preview" && (
               <div role="status" className="card swap p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">Sample receipt · nothing is paid</span>
-                  <SourceBadge source="preview" fundedOnchain={false} />
+                  <span className="font-medium">Practice receipt · nothing is paid</span>
+                  <SourceBadge source="preview" fundedOnchain={false} previewText="PRACTICE · NOT PAID" />
                 </div>
                 <dl className="mt-4 grid gap-2 text-[14px]">
                   {slip.lines.map(([k, v]) => (
@@ -532,7 +474,165 @@ export function TesterDesk() {
               </div>
             )}
           </div>
+    </div>
+  );
+}
+
+function JobCard({ b, active, onClick, practice }: { b: BenchCase; active: boolean; onClick: () => void; practice: boolean }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      onClick={onClick}
+      className={`grid w-full gap-2 rounded-xl border p-4 text-left transition-colors ${active ? "border-line-2 bg-bg shadow-[inset_3px_0_0_var(--accent)]" : "border-line hover:bg-bg-2"}`}
+    >
+      <span className="flex items-start justify-between gap-3">
+        <span className="min-w-0 leading-snug font-medium">
+          {practice && <span className="label mr-2 text-warn!">{PRACTICE_LABEL}</span>}
+          {!practice && b.retestCaseId && <span className="label mr-2 text-accent-ink!">Retest</span>}
+          {practice ? b.title.replace(/^Sample:\s*/, "") : b.title}
+        </span>
+        {practice ? (
+          <span className="shrink-0 text-[14px] text-ink-3">Not paid</span>
+        ) : (
+          <span className="score shrink-0 text-[20px]!">{formatToken(b.rewardUsdt)}</span>
+        )}
+      </span>
+      <span className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
+        Target: {platformLabel(b.device.platform)} · {viewportLabel(b.device.viewport)} · {networkLabel(b.device.network)}
+        <SourceBadge source={b.source} fundedOnchain={b.fundedOnchain} previewText={practice ? "PRACTICE · NOT PAID" : undefined} />
+      </span>
+    </button>
+  );
+}
+
+export function TesterDesk() {
+  const { cases, loading, error, refresh } = useCases();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [practice, setPractice] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const view = testerDeskView({ cases, loading, error, selectedId, practice });
+  const bounty = view.job;
+
+  const [device, setDevice] = useState<DetectedDevice | null>(null);
+  useEffect(() => {
+    let alive = true;
+    detectDevice().then((d) => alive && setDevice(d));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const [payoutAddress, setPayoutAddress] = useState("");
+  const [identity, setIdentity] = useState<TesterIdentity>({ agent: null, agentId: null, verified: false });
+
+  /** Switch job (or practice); a picked but unsubmitted recording is only dropped after a confirm. */
+  function switchTo(next: { id: string | null; practice: boolean }) {
+    if ((next.id ?? null) === (bounty?.id ?? null) && next.practice === view.isPractice) return;
+    if (switchNeedsConfirm(dirty, false) && !window.confirm("Switch jobs? The recording you picked for this job has not been submitted and will be cleared.")) return;
+    setDirty(false);
+    setSelectedId(next.id);
+    setPractice(next.practice);
+  }
+
+  return (
+    <div className="wrap pb-16">
+      <PageHead
+        no="03"
+        kicker="Tester desk · mobile"
+        title="Record the run."
+        muted="Get paid in your currency."
+        sub="Pick a paid test, run the task on your phone while it records the screen, and mark where it broke. One first-attempt reward per person."
+      />
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div className="grid min-w-0 content-start gap-6">
+          <Step
+            n="1"
+            title="Paid tests"
+            aside={<span className="label">{view.state === "loading" ? "loading…" : view.state === "error" ? "error" : `${view.jobs.length} open`}</span>}
+          >
+            {view.state === "loading" ? (
+              <p className="text-[15px] text-ink-2">Loading the open tests…</p>
+            ) : view.state === "error" ? (
+              <div role="alert" className="grid justify-items-start gap-3 rounded-xl border border-fail/40 bg-fail-tint p-4 text-[14px]">
+                <p>
+                  Could not load the tests: <span className="break-words">{error}</span>
+                </p>
+                <button type="button" className="btn btn-sm" onClick={refresh}>
+                  Retry
+                </button>
+              </div>
+            ) : view.state === "jobs" ? (
+              <ul role="radiogroup" aria-label="Paid tests" className="grid gap-3">
+                {view.jobs.map((b) => (
+                  <li key={b.id}>
+                    <JobCard b={b} active={b.id === bounty?.id} practice={false} onClick={() => switchTo({ id: b.id, practice: false })} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="grid gap-3">
+                <p className="text-[15px] font-medium">No paid tests available right now</p>
+                <p className="text-[14px] text-ink-2">New paid tests appear here as soon as a buyer orders one. You can rehearse the flow on a sample job meanwhile; nothing is paid for it.</p>
+                {view.isPractice && bounty ? (
+                  <>
+                    <ul role="radiogroup" aria-label="Practice job" className="grid gap-3">
+                      <li>
+                        <JobCard b={bounty} active practice onClick={() => {}} />
+                      </li>
+                    </ul>
+                    <button type="button" className="btn ghost btn-sm justify-self-start" onClick={() => switchTo({ id: null, practice: false })}>
+                      Stop practice
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-sm justify-self-start" onClick={() => switchTo({ id: null, practice: true })}>
+                    Practice with a sample job (not paid)
+                  </button>
+                )}
+              </div>
+            )}
+            {bounty && (
+              <p className="mt-4 rounded-xl bg-bg-2 p-4 text-[15px] leading-snug">
+                <span className="label mr-2">Task</span>
+                {bounty.task}
+              </p>
+            )}
+          </Step>
+
+          <Step n="2" title="Self Agent ID" aside={identity.verified ? <Status tone="ok">Verified</Status> : undefined}>
+            <SelfIdentity payoutAddress={payoutAddress} onPayoutAddress={setPayoutAddress} onChange={setIdentity} />
+            <p className="mt-3 text-[14px] text-ink-2">One first-attempt reward per person: a second agent of the same person shares the same slot.</p>
+          </Step>
+
+          <div className="panel-art hidden lg:block">
+            <Illo label="Isometric: a phone records its screen and uploads, and a coin appears on the payout tray.">
+              <TesterIllo />
+            </Illo>
+          </div>
         </div>
+
+        {bounty ? (
+          <JobWorkspace
+            key={`${view.isPractice ? "practice" : "job"}:${bounty.id}`}
+            bounty={bounty}
+            isPreview={view.isPractice}
+            device={device}
+            identity={identity}
+            payoutAddress={payoutAddress}
+            setPayoutAddress={setPayoutAddress}
+            onDirty={setDirty}
+          />
+        ) : (
+          <div className="grid min-w-0 content-start gap-6">
+            <Step n="3" title="Screen recording">
+              <p className="text-[15px] text-ink-2">
+                {view.state === "loading" ? "Loading the open tests…" : view.state === "error" ? "The tests could not be loaded. Retry above." : "Pick a paid test, or start a practice job, to record a run."}
+              </p>
+            </Step>
+          </div>
+        )}
       </div>
     </div>
   );

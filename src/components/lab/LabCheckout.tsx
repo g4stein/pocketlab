@@ -19,9 +19,9 @@ export function LabCheckout({ build, commit }: { build: LabBuild; commit: string
   return (
     // overflow-x: clip, like many real checkouts: what spills off the side cannot be scrolled to.
     <div style={{ fontFamily: "system-ui, sans-serif", color: "#1d1b18", background: "#fbf8f2", minHeight: "100dvh", padding: "16px", overflowX: "clip" }}>
-      <p style={{ fontSize: 12, letterSpacing: 0.5, color: "#6b655c", margin: 0 }}>
-        TEST TARGET · build {build} · commit {commit} · fictional shop, no real payment
-      </p>
+      <p style={{ fontSize: 12, letterSpacing: 0.5, color: "#6b655c", margin: 0 }}>Test fixture · version {build} · fictional shop, no real payment</p>
+      {/* The commit is the PocketLab deployment serving this page, shared by v1 and v2: it does not identify the fixture version. */}
+      <p style={{ fontSize: 11, color: "#8a8378", margin: "2px 0 0", overflowWrap: "anywhere" }}>served by PocketLab deployment {commit}</p>
       <h1 style={{ fontSize: 26, margin: "12px 0 4px" }}>Kettle &amp; Crumb</h1>
       <p style={{ margin: "0 0 16px", color: "#6b655c" }}>Small-batch tea boxes</p>
 
@@ -38,7 +38,8 @@ export function LabCheckout({ build, commit }: { build: LabBuild; commit: string
             e.preventDefault();
             if (ready) setDone(true);
           }}
-          style={{ display: "grid", gap: 14 }}
+          // minmax(0,1fr): the 520 px v1 row must not widen the column, so only that row overflows.
+          style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 14 }}
         >
           <div style={{ border: "1px solid #ddd6ca", borderRadius: 12, padding: 14, background: "#fff" }}>
             <p style={{ margin: 0, fontWeight: 600 }}>Masala Chai box</p>
@@ -67,6 +68,7 @@ export function LabCheckout({ build, commit }: { build: LabBuild; commit: string
 
           {/* v1 bug: this row cannot be narrower than 520 px, so on a phone Pay is pushed off-screen and clipped. */}
           <div
+            data-expected-overflow={build === "v1" ? "v1-pay-row" : undefined}
             style={{
               display: "flex",
               alignItems: "center",
@@ -107,5 +109,5 @@ export function LabCheckout({ build, commit }: { build: LabBuild; commit: string
   );
 }
 
-const field = { padding: "12px", borderRadius: 10, border: "1px solid #cfc7b9", fontSize: 16, background: "#fff" } as const;
+const field = { padding: "12px", borderRadius: 10, border: "1px solid #cfc7b9", fontSize: 16, background: "#fff", minWidth: 0, width: "100%", boxSizing: "border-box" } as const;
 const qtyBtn = { width: 40, height: 40, borderRadius: 999, border: "1px solid #cfc7b9", background: "#fff", fontSize: 20 } as const;

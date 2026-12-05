@@ -1651,7 +1651,7 @@ select optgroup {
     gap: var(--s-3);
   }
   .tablist {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .foot-grid {
     grid-template-columns: 1fr;
@@ -1773,5 +1773,49 @@ select optgroup {
   }
   .btn-sm {
     height: 44px;
+  }
+}
+/* Ledger on phones: one stacked card per step instead of three squeezed columns. */
+@media (max-width: 639.98px) {
+  .compare.stack-sm table,
+  .compare.stack-sm tbody,
+  .compare.stack-sm tfoot {
+    display: block;
+    width: 100%;
+  }
+  .compare.stack-sm thead {
+    display: none;
+  }
+  .compare.stack-sm tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare.stack-sm th,
+  .compare.stack-sm td {
+    display: block;
+    width: auto;
+    min-width: 0;
+  }
+  .compare.stack-sm tbody th {
+    padding-bottom: 4px;
+  }
+  .compare.stack-sm tbody td {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    border-top: 0 !important;
+  }
+  .compare.stack-sm tbody td:last-child {
+    padding-bottom: 12px;
+  }
+  .compare.stack-sm tfoot tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .compare.stack-sm tfoot th {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+  }
+  .compare.stack-sm tfoot td {
+    border-top: 0;
+    padding-top: 4px;
   }
 }
