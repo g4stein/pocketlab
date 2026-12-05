@@ -94,11 +94,16 @@ Scripts that can move funds are dry runs unless given `--send` (or `--pay`). `--
 ## Verification and tests
 
 ```bash
-npm test        # 119 tests in 31 suites, 0 failures; no network calls (RPC, relay, Textile and Blob are injected fakes)
+npm run lint    # ESLint, including the repo safety rules in eslint.config.mjs
+npm test        # no network calls (RPC, relay, Textile and Blob are injected fakes)
 npm run build   # Next.js production build
 ```
 
-The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `paid-flows`, `repo-refs`, `self-gate`, `textile-fx`, `video` and `x402-config`.
+The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `blob-state-io`, `paid-flows`, `repo-refs`, `repo-rules`, `self-gate`, `textile-fx`, `video` and `x402-config`. GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the build on every pull request and every push to `main`.
+
+Repo rules are enforced in code, not prose:
+- **ESLint** (`eslint.config.mjs`): no `createWalletClient` outside the tagged factory and the browser signer, no transaction sends from browser code, no `NEXT_PUBLIC_*` reads, no x402 `getDefaultAsset` (it picks USDC).
+- **`tests/repo-rules.test.ts`**: the Altana admin client refuses to run on Vercel; every owner script that can move funds is a dry run unless given `--send` or `--pay`; every `npm run` command and relative link in the docs resolves.
 
 Read-only checks against the live app:
 
