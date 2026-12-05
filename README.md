@@ -6,6 +6,13 @@ Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A bu
 - **Agent card:** `/.well-known/agent-card.json`, also served at `/api/agent-card.json` (ERC-8004 `registration-v1`, x402 block, `attributionTag: "celo_66e4368ef8c6"`)
 - **Judge view:** `/verify`
 
+**Judges, start here (one minute, no wallet):** open [`/verify`](https://pocketlab-eight.vercel.app/verify).
+1. **J0 Release verdict** shows one case end to end: the x402 order, the Self-verified tester's run on a real phone (with the second it broke), the unlock, the tagged tester payout, the same-person retest and its payout, each with its Celoscan link. A step is green only with a settled transaction; anything missing makes the case UNVERIFIED.
+2. **J7 Public ledger** lists every settled payment, labelled team-run or independent (team wallets are listed in `TEAM_ADDRESSES`, `src/lib/celo-config.ts`).
+3. **J3** decodes the ERC-8021 tag of any Celo transaction; **J5** shows the Altana session's caps, allowlist, expiry, the over-cap refusal and the revoke demo.
+
+**For other builders:** check your own live demo on a real phone with a pre-filled order link, `https://pocketlab-eight.vercel.app/order?url=<your app>&task=<one task>&team=<your project>`, and pay from your own wallet.
+
 Stack: Next.js 16 (App Router), React 19, viem, zod, `@altananetwork/sdk`, `@x402/*`, `@selfxyz/agent-sdk`, `@celo/attribution-tags`, `@vercel/blob`. SDK details and verified addresses are in [`docs/SDK_NOTES.md`](docs/SDK_NOTES.md). Public constants (chain, addresses, token decimals) are in [`src/lib/celo-config.ts`](src/lib/celo-config.ts).
 
 ## Architecture and mainnet rails
