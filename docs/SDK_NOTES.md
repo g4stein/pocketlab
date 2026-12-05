@@ -25,7 +25,7 @@ and fetching the official docs listed in §8. No mainnet transactions were sent.
 | `@celo/attribution-tags` | 0.7.0 | ERC-8021 tagging + verification | SKILL.md requires ≥ 0.5.0. |
 | `@altananetwork/sdk` | 1.2.0 (build `dd71127`, 2026-11-23) | Smart agentic wallet, session keys, x402 buyer, ERC-8004 | Depends on `porto@0.2.37` (pinned), `ox`, `viem`. |
 | `@selfxyz/agent-sdk` | 0.3.1 | Self Agent ID signing + verification | Uses `ethers@^6` internally. |
-| `ethers` | 6.17.0 | Only for the Self integration | Keep server-only. |
+| `ethers` | 6.17.0 | Only for the Self integration | Server-side verifier; browser signing in `src/lib/client/self-tester.ts` only (§6.15). |
 | `@x402/core` | 2.32.0 | x402 v2 protocol, `HTTPFacilitatorClient` | |
 | `@x402/evm` | 2.32.0 | `ExactEvmScheme` (server + client) | |
 | `@x402/next` | 2.32.0 | Next.js adapter (`withX402`, `paymentProxy`) | |
@@ -198,10 +198,10 @@ AGENT_WALLET_ADDRESS  (= EOA of AGENT_PRIVATE_KEY = Altana smart-account address
 ```
 
 Rules this implies:
-1. **One tagging path.** Every PocketLab-initiated tx goes through `altanaClient.execute(...)` with `appCode` set. If we ever send from a raw viem client, it must be `createWalletClient(...).extend(withAttribution(CELO_ATTRIBUTION_TAG))`. The tag guard in `celo-config.ts` throws on a blank or malformed tag.
+1. **One tagging path.** Every PocketLab-initiated tx goes through `altanaClient.execute(...)` with `appCode` set, or through `createAttributedWalletClient` in `src/lib/attribution.ts`. ESLint refuses `createWalletClient` anywhere else (and any send from browser code); see `eslint.config.mjs`. The tag guard in `celo-config.ts` throws on a blank or malformed tag.
 2. **Payouts are ERC-20 `transfer` calls.** Altana only tags calls that carry data. **A session key sends a plain native-CELO transfer untagged** (`attribution.d.ts:44`). Never pay out in native CELO from the session.
 3. **Textile swaps:** request the quote as a wallet-only taker (no API key), or with an API key and `includeAttribution: false`. Execute the returned `approve` and `swap` calls through `execute(...)`, which adds our tag. Never let Textile add `textile_api`, because indexers read only the last tag and one of the two would be lost.
-4. **Smart-account hashes for Loops.** Altana sends through its relay and Porto's Orchestrator, so the outer tx `from` is the relay, not our wallet. Per SKILL.md, "Find it" cannot discover smart-account txs; **paste the hash** on the Loops Celo checklist. To verify, use `verifyTx({ client, hash })`. It reads Orchestrator intents and returns `sender` (our wallet) for Celo Orchestrator `0xAF140d…9751`. **Open item:** confirm that the first real `execute` targets that Orchestrator. If `verifyTx` returns null, pass the observed `to` in `orchestrators: [...]`, or fall back to Altana's `parseAttribution(tx.input)`.
+4. **Smart-account hashes for Loops.** Altana sends through its relay and Porto's Orchestrator, so the outer tx `from` is the relay, not our wallet. Per SKILL.md, "Find it" cannot discover smart-account txs; **paste the hash** on the Loops Celo checklist. To verify, use `verifyTx({ client, hash })`. It reads Orchestrator intents and returns `sender` (our wallet) for Celo Orchestrator `0xAF140d…9751`. Confirmed on 2026-12-04: the session payouts `0x286c…f21d` and `0xdd38…0359` target that Orchestrator, and `verifyTx` returns `codes: ["altana","celo_66e4368ef8c6"]` with `sender` = the agent wallet. Some public RPCs (forno, dRPC) returned a `null` receipt for these txs on that date while Ankr and Blockscout returned them, and `verifyTx` returns `null` when the receipt is missing, so a `null` result is not proof that a tx is untagged.
 
 ---
 
@@ -261,15 +261,16 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 12. **Textile attribution.** `includeAttribution: true` adds `textile_api` plus our account code. Indexers read only the **last** tag, so don't append a second suffix. Our plan: keep it off and let Altana's `execute` add `altana,celo_66e4368ef8c6`. Amounts are atomic-unit strings and rates are RAY (1e27) strings.
 13. **Vercel storage.** Without `POCKETLAB_STATE_BLOB_TOKEN`, `src/lib/store.ts` writes to `/tmp` on Vercel (ephemeral, per instance). With it, state lives in a private Blob store (§10).
 14. **`tsc --noEmit` on a fresh clone** fails on `LayoutProps` until Next generates `.next/types`. The `typecheck` script runs `next typegen && tsc --noEmit`.
-15. **The Self SDK brings ethers v6.** Keep its imports in server-only modules (`import "server-only"`) so ethers never reaches the client bundle.
+15. **The Self SDK brings ethers v6.** `SelfAgentVerifier` and the rest of the service side stay in server-only modules (`import "server-only"`). The one browser use is intentional: `src/lib/client/self-tester.ts` signs with the tester's own agent key using ethers `Wallet` and the SDK's signing functions, so that key never leaves the tester's browser.
 
 ---
 
-## 7. Open items before the first mainnet tx
-- [ ] Fund `AGENT_WALLET_ADDRESS` with a little CELO or USD₮ for relay fees (hackathon faucets are listed on the Loops page).
-- [ ] First `grantSession`: run `verifyTx` / `verifyIntents` on the grant hash and confirm `codes` includes `celo_66e4368ef8c6` and `sender` is our wallet.
-- [ ] Confirm the Altana relay's Celo Orchestrator address matches `ORCHESTRATOR_ADDRESSES.celo`.
-- [ ] Get an x402.celo.org API key and register the PayTo on Loops.
+## 7. Pre-mainnet checklist (closed)
+All items were done before the 2026-12-03 production round trip (see the README receipts):
+- [x] Agent wallet funded with CELO and USD₮ for relay fees.
+- [x] Grant sent. Altana does not tag `grantSession` (see `docs/altana-review.md`); session `execute` txs carry `altana,celo_66e4368ef8c6` with `sender` = our wallet.
+- [x] The relay's Celo Orchestrator matches `ORCHESTRATOR_ADDRESSES.celo` (§4.4).
+- [x] x402.celo.org API key in use (`/api/system/status` reports `x402.configured: true`). Registering the PayTo on Loops is done on the Loops submission page, not in this repo.
 
 ---
 
@@ -306,7 +307,7 @@ Checked 2026-11-30. No mainnet transaction was sent while building or testing.
 1. **x402: `@x402/core` directly, not `withX402`.** `withX402` (next 2.32.0, `index.js:342`) runs the handler *before* `processSettlement`, so the handler never sees the tx hash. `src/lib/x402-celo.ts` calls `processHTTPRequest` → `processSettlement` itself and persists the case with the settled hash before answering. A settle timeout is answered as indeterminate (504), never as success.
 2. **Accepted assets** (`X402_ASSETS`): USD₮ `0x4806…3D5e` (Tether USD / 1), USDC `0xcebA…118C` (**USDC / 2**), USA₮ `0xD2ab…F771` (Tether America USD / 1). All 6 decimals, EIP-3009. Each was matched against `GET https://api.x402.celo.org/supported`, on-chain `symbol/name/decimals`, and on-chain `DOMAIN_SEPARATOR()` (`npm run check:x402`). IDRX is not listed by the facilitator and is never offered.
 3. **Self gate** (`src/lib/self-gate.ts:130`): SDK `verify()` (signature recovery, replay, `isVerifiedAgent`, `isProofFresh`, provider, sybil limit) plus our own `hasHumanProof && isProofFresh` read, then the shared per-human first-attempt claim inside one store update. A signer that does not match `x-self-agent-address` is refused as tampered. `SELF_MAX_AGENTS_PER_HUMAN` below 2 is refused (0 zeroes the nullifier; 1 blocks the second agent).
-4. **Browsers cannot sign Self requests** (the key never leaves the agent; ethers stays server-side). `/tester` sends the unsigned manifest (a real, logged 403) and shows the `npm run tester:submit` command. Lanes A/B of the gate demo come from `npm run self:demo`.
+4. **Superseded (PR #13).** The first version could not sign Self requests in the browser. `/tester` now creates the tester's agent key in the browser and signs submissions there (§6.15, README "Browser tester flow"). `npm run tester:submit` remains the CLI path, and lanes A/B of the gate demo still come from `npm run self:demo`.
 5. **Vercel caps request bodies at 4.5 MB** (20 MiB opt-in beta). Clips up to 25 MB go through Blob client uploads; `tester:submit` switches automatically above 4 MB.
 6. **Clip privacy:** `/api/cases` never shows `clipUrl` or the failure label of a funded case. Only the order's buyer can pay the unlock (checked on the verified x402 payer before settlement), and the report goes to that buyer only; re-reads are free with a signed `PocketLab unlock` message. Dev-only unfunded cases are exempt.
 7. **ERC-8004 ABIs** come from the Sourcify-verified implementations behind the proxies (Identity `0x7274…9c02`, Reputation `0x16e0…dA34`); `giveFeedback(uint256,int128,uint8,string,string,string,string,bytes32)`.
