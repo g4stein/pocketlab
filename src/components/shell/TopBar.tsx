@@ -8,13 +8,11 @@ import { RegistrationMark } from "./RegistrationMark";
 import { setTheme, useTheme } from "./theme";
 
 const LINKS = [
-  { href: "/#bench", label: "Diff bench" },
-  { href: "/#ledger", label: "Ledger" },
-  { href: "/#gate", label: "Sybil gate" },
-  { href: "/#guardrails", label: "Guardrails" },
+  { href: "/#how", label: "How it works" },
+  { href: "/#bench", label: "Bench" },
   { href: "/order", label: "Order" },
   { href: "/tester", label: "Tester" },
-  { href: "/verify", label: "Verify" },
+  { href: "/verify", label: "Evidence" },
 ];
 
 export function ThemeButton() {
@@ -74,7 +72,7 @@ export function TopBar() {
     <header className={`topbar ${scrolled ? "is-scrolled" : ""}`}>
       <div className="wrap bar">
         <Link className="brand" href="/" aria-label="PocketLab home">
-          <RegistrationMark size={20} className="text-accent" />
+          <RegistrationMark size={20} className="text-ink" />
           PocketLab
         </Link>
         <nav className={`links ${open ? "open" : ""}`} id="menu" aria-label="Main" onClick={(e) => (e.target as HTMLElement).closest("a") && setOpen(false)}>
@@ -89,9 +87,11 @@ export function TopBar() {
         </nav>
         <div className="actions">
           <ThemeButton />
-          <Link className="btn btn-sm bar-cta" href="/order">
-            Order a test
-          </Link>
+          {pathname !== "/order" && (
+            <Link className="btn btn-sm bar-cta" href="/order">
+              Order a test
+            </Link>
+          )}
           <button
             ref={btnRef}
             type="button"
