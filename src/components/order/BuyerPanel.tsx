@@ -7,9 +7,13 @@ import { runName, Slate } from "@/components/bench/Slate";
 import { ApiNotice, CardHead, Chip, CopyButton, Hash, TxRef } from "@/components/ui";
 import type { ApiError, BenchCase, BenchRun } from "@/lib/bench-model";
 import { formatToken, formatUnits, timecode, truncateMiddle, txUrl } from "@/lib/format";
-import { buyerHeaders, paidError, payX402 } from "@/lib/client/wallet";
+import { buyerHeaders, isUserRejection, paidError, payX402 } from "@/lib/client/wallet";
 
-const asError = (e: unknown): ApiError => ({ ok: false, code: "INTERNAL", message: e instanceof Error ? e.message : String(e) });
+/** A declined wallet prompt reads as one plain sentence, not viem's full error dump. */
+const asError = (e: unknown): ApiError =>
+  isUserRejection(e)
+    ? { ok: false, code: "INTERNAL", message: "You declined in your wallet. Nothing was signed or charged." }
+    : { ok: false, code: "INTERNAL", message: e instanceof Error ? e.message.split("\n")[0].slice(0, 300) : String(e) };
 const bodyError = (status: number, body: unknown): ApiError => paidError(status, body) as ApiError;
 
 interface Report {
@@ -36,7 +40,35 @@ interface PayoutView {
   error: { code: string; message: string } | null;
 }
 
-function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onChanged }: { c: BenchCase; address: Address; unlockPriceAtomic: string; orderPriceAtomic: string; asset: string; onChanged: () => void }) {
+type RunLabel = "RUN #01" | "RUN #02";
+const isRetestLabel = (l: RunLabel) => l === "RUN #02";
+
+/**
+ * One row per run. Run #01 is the original order, Run #02 its post-fix retest
+ * (its own order, id `c.retestCaseId`). Each row unlocks, plays and accepts its
+ * own order only, so a retest still waiting for the tester never borrows Run #01.
+ */
+function OrderRow({
+  c,
+  run,
+  label,
+  orderId,
+  address,
+  unlockPriceAtomic,
+  orderPriceAtomic,
+  asset,
+  onChanged,
+}: {
+  c: BenchCase;
+  run: BenchRun | null;
+  label: RunLabel;
+  orderId: string;
+  address: Address;
+  unlockPriceAtomic: string;
+  orderPriceAtomic: string;
+  asset: string;
+  onChanged: () => void;
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [payout, setPayout] = useState<PayoutView | null>(null);
@@ -46,19 +78,20 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
   /** One refresh per failure: set when a refresh starts, cleared once the new link loads. */
   const clipRetried = useRef(false);
   const resumeAt = useRef<number | null>(null);
-  const run = c.after ?? c.before;
   const submitted = Boolean(run?.verdict);
-  // State that survives a reload, read from the case's own mainnet receipts.
-  const runTag = run?.label ? ` · ${run.label}` : "";
+  // State that survives a reload, read from this run's own mainnet receipts.
+  const runTag = ` · ${label}`;
   const unlockedOnchain = c.receipts.some((r) => r.step === `X402 · UNLOCK${runTag}` && r.txHash);
   const paidReceipt = c.receipts.find((r) => r.step === `PAYOUT${runTag}` && r.txHash);
-  const closed = c.status === "accepted" || c.status === "paid";
+  // c.status is the retest's once one exists; each run carries its own order's status.
+  const status = run?.caseStatus ?? (isRetestLabel(label) || !c.retestCaseId ? c.status : paidReceipt ? "paid" : "submitted");
+  const closed = status === "accepted" || status === "paid";
+  const isRetest = isRetestLabel(label);
 
   async function unlock() {
     setBusy("unlock");
     setError(null);
     try {
-      const orderId = latestOrderId(c);
       const h = await buyerHeaders(address, "unlock", orderId);
       const r = await payX402<{ ok: boolean; report: Report }>({ url: `/api/x402/results/${encodeURIComponent(orderId)}/unlock`, address, assetSymbol: asset, maxAtomic: unlockPriceAtomic, headers: h });
       if (r.ok && r.body?.report) {
@@ -155,7 +188,7 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
         }
       : null;
   const reportRole = report ? (report.verdict === "pass" ? "Passed" : `${report.verdict === "blocked" ? "Blocked" : "Failed"}${report.failure ? ` @ ${report.failure.timecode}` : ""}`) : "";
-  const retestOrdered = Boolean(c.after || c.retestCaseId);
+  const retestOrdered = Boolean(c.retestCaseId);
   const reward = formatToken(c.rewardUsdt);
 
   const head = closed ? (
@@ -163,7 +196,7 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
   ) : submitted ? (
     <Chip kind="pending">Run ready to review</Chip>
   ) : (
-    <Chip kind="pending">Waiting for a tester</Chip>
+    <Chip kind="pending">{isRetest ? "Waiting for the same tester" : "Waiting for a tester"}</Chip>
   );
 
   return (
@@ -171,13 +204,14 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate font-medium" title={c.title}>
-            {c.title}
+            {isRetest ? `Retest · ${c.title}` : c.title}
           </p>
           <p className="text-[13px] text-ink-2">
-            <span className="font-mono" title={c.id}>
-              {truncateMiddle(c.id, 10, 4)}
+            <span className="font-mono" title={orderId}>
+              {truncateMiddle(orderId, 10, 4)}
             </span>
-            {run?.verdict ? ` · ${runName(run.label)} ${run.verdict}` : " · no run yet"}
+            {` · ${runName(label)} `}
+            {run?.verdict ?? "not recorded yet"}
           </p>
         </div>
         {head}
@@ -198,7 +232,7 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
 
       {report && (
         <div className="grid min-w-0 gap-3">
-          {reportRun && <Slate run={reportRun} name={runName(run?.label)} story={{ role: reportRole, short: reportRole, tone: report.verdict === "pass" ? "pass" : "fail" }} isSample={false} showLockNote={false} />}
+          {reportRun && <Slate run={reportRun} name={runName(label)} story={{ role: reportRole, short: reportRole, tone: report.verdict === "pass" ? "pass" : "fail" }} isSample={false} showLockNote={false} />}
           {report.recording.clipUrl ? (
             <video
               src={report.recording.clipUrl}
@@ -281,16 +315,16 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
         </p>
       )}
 
-      {c.before && (
+      {!isRetest && c.before && (
         <p className="text-[13px] text-ink-2">
           {retestOrdered
-            ? "Retest ordered from the same person."
+            ? "Retest ordered from the same person: see Run #02."
             : closed
-              ? `Retest available: the same person runs it again for ${formatUnits(orderPriceAtomic, 6)}.`
+              ? `Optional retest: after a fix, the same person runs the task again for ${formatUnits(orderPriceAtomic, 6)}.`
               : "A retest becomes available after you accept this run."}
         </p>
       )}
-      {c.before && !c.after && closed && (
+      {!isRetest && c.before && !retestOrdered && closed && (
         <button type="button" className="btn ghost btn-sm justify-self-start" disabled={Boolean(busy)} onClick={retest}>
           {busy === "retest" ? "Ordering…" : `Order a retest · ${formatUnits(orderPriceAtomic, 6)}`}
         </button>
@@ -308,25 +342,40 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
   );
 }
 
-/** The order a buyer unlocks and accepts: the retest once there is one, else the original. */
-function latestOrderId(c: BenchCase): string {
-  return c.retestCaseId ?? c.id;
+/** Run #01 (the original order), then Run #02 (its retest order) once one was ordered. */
+function rowsFor(c: BenchCase): { run: BenchRun | null; label: RunLabel; orderId: string }[] {
+  const rows: { run: BenchRun | null; label: RunLabel; orderId: string }[] = [{ run: c.before, label: "RUN #01", orderId: c.id }];
+  if (c.retestCaseId) rows.push({ run: c.after, label: "RUN #02", orderId: c.retestCaseId });
+  return rows;
 }
 
 export function MyOrders({ cases, address, unlockPriceAtomic, orderPriceAtomic, asset, onChanged }: { cases: BenchCase[]; address: Address; unlockPriceAtomic: string; orderPriceAtomic: string; asset: string; onChanged: () => void }) {
   const mine = cases.filter((c) => c.requesterAgentAddress?.toLowerCase() === address.toLowerCase());
   return (
     <section className="card min-w-0">
-      <CardHead title={`My orders · ${mine.length}`} />
+      <CardHead title={`My orders · ${mine.reduce((n, c) => n + (c.retestCaseId ? 2 : 1), 0)}`} />
       {mine.length === 0 ? (
         <p className="card-body text-[14px] text-ink-2">
           Orders paid from <Hash value={address} /> show up here.
         </p>
       ) : (
         <ul className="list card-body">
-          {mine.map((c) => (
-            <OrderRow key={`${c.id}:${(c.after ?? c.before)?.id ?? "none"}`} c={c} address={address} unlockPriceAtomic={unlockPriceAtomic} orderPriceAtomic={orderPriceAtomic} asset={asset} onChanged={onChanged} />
-          ))}
+          {mine.flatMap((c) =>
+            rowsFor(c).map((r) => (
+              <OrderRow
+                key={`${r.orderId}:${r.run?.id ?? "none"}`}
+                c={c}
+                run={r.run}
+                label={r.label}
+                orderId={r.orderId}
+                address={address}
+                unlockPriceAtomic={unlockPriceAtomic}
+                orderPriceAtomic={orderPriceAtomic}
+                asset={asset}
+                onChanged={onChanged}
+              />
+            )),
+          )}
         </ul>
       )}
     </section>

@@ -7,9 +7,11 @@ Paid real-device mobile QA for agents on **Celo Mainnet** (`eip155:42220`). A bu
 - **Judge view:** `/verify`
 
 **Judges, start here (one minute, no wallet):** open [`/verify`](https://pocketlab-eight.vercel.app/verify).
-1. **J0 Release verdict** shows one case end to end: the x402 order, the Self-verified tester's run on a real phone (with the second it broke), the unlock, the tagged tester payout, the same-person retest and its payout, each with its Celoscan link. A step is green only with a settled transaction; anything missing makes the case UNVERIFIED.
-2. **J7 Public ledger** lists every settled payment, labelled team-run or independent (team wallets are listed in `TEAM_ADDRESSES`, `src/lib/celo-config.ts`).
-3. **J3** decodes the ERC-8021 tag of any Celo transaction; **J5** shows the Altana session's caps, allowlist, expiry, the over-cap refusal and the revoke demo.
+1. **Release verdict** ([`/verify#verdict`](https://pocketlab-eight.vercel.app/verify#verdict)) shows the one live case end to end, each step with its Celoscan link: the x402 order, a Self-verified tester's 17.1 s run on a real phone (**pass**), the unlock, the accept and the tagged tester payout, then the post-fix retest by the same Self human (#256, 5.9 s, **pass**), its unlock and its tagged payout. Both runs passed: no bug was found. This case was **team-funded** (test buyer `0x234d…5c4a`), so it proves the flow and is not counted as independent traction. A step is green only with a settled transaction.
+2. **Public ledger** ([`/verify#ledger`](https://pocketlab-eight.vercel.app/verify#ledger)) lists every settled payment, labelled team-run or independent (team wallets are listed in `TEAM_ADDRESSES`, `src/lib/celo-config.ts`).
+3. **Spending limits** ([`/verify#guardrails`](https://pocketlab-eight.vercel.app/verify#guardrails)) shows the Altana session's caps, allowlist and expiry, the over-cap refusal and the revoke demo receipt. **Who tests** ([`/verify#gate`](https://pocketlab-eight.vercel.app/verify#gate)) shows the Self gate log: unsigned request 403, verified agent 200, the same human's second agent 429. The ERC-8021 card decodes the tag of any Celo transaction.
+
+**What a failure looks like (not live data):** the home page bench shows a labelled *Sample*, a scripted replay for a fictional team, blocked at 00:08.4 and passing on retest. For a real fail → fix → pass on your own phone, the team-owned fixtures [`/lab/v1`](https://pocketlab-eight.vercel.app/lab/v1) (the Pay button is off-screen on phones) and [`/lab/v2`](https://pocketlab-eight.vercel.app/lab/v2) (fixed) can be ordered like any release; runs on them are team-run, never traction.
 
 **For other builders:** check your own live demo on a real phone with a pre-filled order link, `https://pocketlab-eight.vercel.app/order?url=<your app>&task=<one task>&team=<your project>`, and pay from your own wallet.
 
@@ -115,7 +117,7 @@ npm test        # no network calls (RPC, relay, Textile and Blob are injected fa
 npm run build   # Next.js production build
 ```
 
-The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `blob-state-io`, `clips-migrate`, `paid-flows`, `private-clips`, `repo-refs`, `repo-rules`, `self-gate`, `textile-fx`, `video` and `x402-config`. GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the build on every pull request and every push to `main`.
+The test files are `admin-sync-store`, `altana-policy`, `attribution`, `auto-payout`, `bench-retests`, `bench-ui-rules`, `blob-state-io`, `clips-migrate`, `format`, `paid-flows`, `private-clips`, `public-privacy`, `release-verdict`, `repo-refs`, `repo-rules`, `self-gate`, `submission-race`, `textile-fx`, `verify-tag-fallback`, `video` and `x402-config`. GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, tests and the build on every pull request and every push to `main`.
 
 Repo rules are enforced in code, not prose:
 - **ESLint** (`eslint.config.mjs`): no `createWalletClient` outside the tagged factory and the browser signer, no transaction sends from browser code, no `NEXT_PUBLIC_*` reads, no x402 `getDefaultAsset` (it picks USDC).

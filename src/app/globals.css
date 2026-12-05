@@ -565,9 +565,9 @@ select optgroup {
   /* Narrow containers: the art grows into the room the side margins leave. */
   @container (max-width: 440px) {
     [data-illos] svg.illo-wide {
-      width: 128%;
+      width: 112%;
       max-width: none;
-      margin-left: -14%;
+      margin-left: -6%;
     }
   }
   .illo-captions {
@@ -727,6 +727,18 @@ select optgroup {
   @media (min-width: 900px) {
     .how {
       grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: auto auto auto;
+    }
+    /* Art, heading and text share rows across the three cards, so the headings line up. */
+    .how > li {
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: var(--s-1h);
+    }
+    .how .art {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
     }
   }
   .how > li {

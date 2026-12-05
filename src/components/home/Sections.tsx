@@ -18,24 +18,24 @@ import { ORIGIN_TEXT, publicLedger } from "@/lib/release-verdict";
 const STEPS = [
   {
     title: "You order one task",
-    body: "Paste your release URL and one task, pick a phone size, and pay from your wallet. Your agent can do the same over x402.",
+    body: "Paste your release URL and one task, pick a phone size, and pay from your wallet. Your agent can do the same over x402. The payment funds the order; the tester is paid only after you accept the run.",
     Art: BuyerIllo,
-    art: "Isometric: a buyer agent sends a coin to a phone on a stand.",
-    captions: ["Paid over x402", "One task on one release", "A real Android phone"],
+    art: "Isometric: a buyer agent funds the order, a coin moves from the agent to a phone on a stand.",
+    captions: ["Order funded over x402", "One task on one release", "A real Android phone"],
   },
   {
     title: "A verified person runs it",
-    body: "A Self-verified tester runs the task on a real phone, records the screen and marks the exact second it breaks.",
+    body: "A Self-verified tester runs the task on a real phone and records the screen. If something breaks, they mark the exact second. A pass is reported as a pass.",
     Art: TesterIllo,
-    art: "Isometric: a phone records its screen and uploads, and a coin appears on the payout tray.",
-    captions: ["Screen recording", "Payout in USD₮ or local currency"],
+    art: "Isometric: a phone records its screen and uploads the clip, and the tester marks the second it broke.",
+    captions: ["Screen recording", "The second it broke, marked"],
   },
   {
     title: "You watch, accept, and the tester is paid",
-    body: "Unlock the recording for a small fee. When you accept, PocketLab's agent pays the tester under an on-chain spend cap. After a fix, the same person retests.",
+    body: "Unlock the recording for a small fee, then accept the run: PocketLab's agent pays the tester under an on-chain spend cap. After a fix you can order an optional retest from the same person.",
     Art: HeroBenchIllo,
-    art: "Isometric bench: a buyer agent pays two phones; the first run is blocked by the keyboard at 8.4 seconds, the retest passes, and a receipt prints.",
-    captions: ["Run #01 blocked at 00:08.4", "Run #02 passed", "Receipt with an ERC-8021 tag"],
+    art: "Illustrated example, not live data: the first run is blocked by the keyboard at 8.4 seconds, the optional retest passes, and the tester is paid with a receipt.",
+    captions: ["Illustrated example", "Unlock, accept, tester paid", "Optional retest by the same person"],
   },
 ];
 

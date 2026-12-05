@@ -103,6 +103,7 @@ function toBenchRun(db: Database, c: QACase, run: TestRun, label: string, opts: 
       verifiedHuman: Boolean(run.selfAgentId && run.humanNullifier),
       sameHumanAsRun01: run.kind === "retest" && firstRun ? run.humanNullifier === firstRun.humanNullifier : null,
     },
+    caseStatus: c.status,
   };
 }
 

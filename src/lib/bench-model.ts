@@ -61,6 +61,8 @@ export interface BenchRun {
   passAtSec: number | null;
   device: BenchDevice;
   tester: BenchTester;
+  /** Status of the order this run belongs to (Run #01: the original, Run #02: its retest). */
+  caseStatus?: string;
 }
 
 export type ReceiptStatus = "settled" | "awaiting" | "blocked" | "simulated";

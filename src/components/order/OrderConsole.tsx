@@ -156,7 +156,7 @@ function TermsView({ terms, retestOf }: { terms: X402Terms; retestOf?: string })
 }
 
 export function OrderConsole() {
-  const { status, loading, refresh: refreshStatus } = useSystemStatus();
+  const { status, loading, error: statusError, refresh: refreshStatus } = useSystemStatus();
   const { cases, refresh, readAt } = useCases();
   const wallet = useInjectedWallet();
   const now = useNow();
@@ -365,8 +365,11 @@ export function OrderConsole() {
   type Action = { label: string; onClick?: () => void; disabled?: boolean; submit?: boolean };
   let action: Action;
   let explain: ReactNode = null;
-  if (loading || !status) {
+  if (loading) {
     action = { label: "Loading the price…", disabled: true };
+  } else if (!status) {
+    action = { label: "Try again", onClick: refreshStatus };
+    explain = `The live price could not be loaded${statusError ? ` (${statusError})` : ""}. Nothing was charged. Check your connection and try again.`;
   } else if (devMode) {
     action = { label: devBusy ? "Storing…" : "Store an unfunded dev case", submit: true, disabled: devBusy };
   } else if (sellerDown || phase.k === "unconfigured") {
@@ -699,7 +702,7 @@ await pay("/api/x402/orders", { method: "POST", body: JSON.stringify(order) });`
               {terms && <TermsView terms={terms} retestOf={termsRetestOf} />}
 
               <h3 className="mt-2">Retest terms</h3>
-              <p className="text-[14px] text-ink-2">A retest re-hires the person who ran Run #01 on the same phone profile, at the order price.</p>
+              <p className="text-[14px] text-ink-2">A retest re-hires the person who ran Run #01 on the same phone profile, at the order price. Only the wallet that paid for the original test can pay for its retest.</p>
               <ul className="list">
                 {retestable.length === 0 && <li className="text-[14px] text-ink-2">No live case has a Run #01 yet.</li>}
                 {retestable.map((c) => {
