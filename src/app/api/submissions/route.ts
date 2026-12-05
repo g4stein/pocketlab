@@ -1,7 +1,7 @@
 import { HEADERS } from "@selfxyz/agent-sdk";
 
 import { apiError, badRequest, json } from "@/lib/server/api";
-import { blobConfigured, isOwnBlobClipUrl, saveClip, sha256Hex, verifyRemoteClip } from "@/lib/server/clip-storage";
+import { blobConfigured, clipStorageMode, isOwnBlobClipUrl, saveClip, sha256Hex, verifyRemoteClip, type ClipStorageMode } from "@/lib/server/clip-storage";
 import { checkJob, checkPlatform, parseManifest, recordSubmission, type Manifest } from "@/lib/server/submissions";
 import { gateErrorBody, toPublicLog, verifyTesterAgentForJob, type GateResult } from "@/lib/self-gate";
 import { getStore } from "@/lib/store";
@@ -19,7 +19,8 @@ const MAX_MANIFEST_BYTES = 8 * 1024;
  *   multipart/form-data  manifest=<json>  clip=<video/mp4|video/webm ≤ 25 MB>
  *                        (on Vercel the platform caps bodies at 4.5 MB: use Blob for larger clips)
  *   application/json     body = manifest with clipUrl from a Vercel Blob client upload
- *                        (token from POST /api/uploads/token, also Self-gated)
+ *                        (token from POST /api/uploads/token, also Self-gated; with
+ *                        CLIP_BLOB_PRIVATE_TOKEN the upload is `access: "private"`)
  *
  * Checks, in order: manifest shape → open case (retest-ness from the store) →
  * verifyTesterAgentForJob (403 unverified, 429 same-human first attempt) →
@@ -88,7 +89,9 @@ async function jsonManifest(req: Request) {
   if (!parsed.ok) return badRequest("Invalid manifest", parsed.error ?? undefined);
   const m = parsed.manifest;
   if (!m.clipUrl) return badRequest("JSON submissions need clipUrl from a Vercel Blob client upload (POST /api/uploads/token)");
-  if (!blobConfigured()) return apiError(503, { code: "CONFIG_REQUIRED", message: "Blob uploads are not configured here (BLOB_READ_WRITE_TOKEN). Send multipart instead.", missing: ["BLOB_READ_WRITE_TOKEN"] });
+  if (!blobConfigured()) {
+    return apiError(503, { code: "CONFIG_REQUIRED", message: "Blob uploads are not configured here (CLIP_BLOB_PRIVATE_TOKEN or BLOB_READ_WRITE_TOKEN). Send multipart instead.", missing: ["CLIP_BLOB_PRIVATE_TOKEN"] });
+  }
   if (!isOwnBlobClipUrl(m.clipUrl, m.jobId)) return badRequest("clipUrl must be a PocketLab Blob upload for this job");
 
   const g = await gate(req, m, raw);
@@ -96,11 +99,14 @@ async function jsonManifest(req: Request) {
 
   const check = await verifyRemoteClip(m.clipUrl, { mime: m.mimeType as ClipMime, sha256: m.clipSha256 });
   if (!check.ok) return apiError(415, { code: "UNSUPPORTED_MEDIA_TYPE", message: check.message });
-  return persist(m, g, m.clipUrl, "blob");
+  // Playback answers Range requests from the signed clipBytes, so it must be the real size (the multipart path checks the same).
+  if (check.bytes !== m.clipBytes) return badRequest("Clip does not match the signed manifest (size)");
+  // isOwnBlobClipUrl only accepts the active store's host, so the mode says which store the clip is in.
+  return persist(m, g, m.clipUrl, clipStorageMode());
 }
 
-async function persist(m: Manifest, g: Extract<GateResult, { ok: true }>, clipUrl: string, storage: "blob" | "local") {
-  const out = await getStore().update((db) => recordSubmission(db, m, g.tester, clipUrl));
+async function persist(m: Manifest, g: Extract<GateResult, { ok: true }>, clipUrl: string, storage: ClipStorageMode) {
+  const out = await getStore().update((db) => recordSubmission(db, m, g.tester, clipUrl, storage));
   if ("conflict" in out) return apiError(409, { code: "CONFLICT", message: out.conflict });
   return json(
     {

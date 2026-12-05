@@ -224,14 +224,15 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         const tokenUrl = `${window.location.origin}/api/uploads/token`;
         const tokenBody = JSON.stringify({ type: "blob.generate-client-token", payload: { pathname, multipart, clientPayload: JSON.stringify({ jobId, clipSha256 }) } });
         const tokenRes = await fetch(tokenUrl, { method: "POST", headers: { ...(await signAgentRequest(agent, "POST", tokenUrl, tokenBody)), "content-type": "application/json" }, body: tokenBody });
-        const tokenJson = (await tokenRes.json().catch(() => null)) as { clientToken?: string } | null;
+        const tokenJson = (await tokenRes.json().catch(() => null)) as { clientToken?: string; access?: "public" | "private" } | null;
         if (!tokenRes.ok || !tokenJson?.clientToken) {
           setSlip({ kind: "error", error: toApiError(tokenRes.status, tokenJson) });
           return;
         }
         setBusy("Uploading the recording…");
         const { put } = await import("@vercel/blob/client");
-        const blob = await put(pathname, clip.file, { access: "public", token: tokenJson.clientToken, contentType: mime, multipart });
+        // The server says which store the token is for: "private" when CLIP_BLOB_PRIVATE_TOKEN is set.
+        const blob = await put(pathname, clip.file, { access: tokenJson.access === "private" ? "private" : "public", token: tokenJson.clientToken, contentType: mime, multipart });
         setBusy("Signing the report…");
         const manifestText = JSON.stringify({ ...manifest, clipUrl: blob.url });
         const headers = await signAgentRequest(agent, "POST", submitUrl, manifestText);

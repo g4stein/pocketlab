@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Address } from "viem";
 
 import { runName, Slate } from "@/components/bench/Slate";
@@ -17,7 +17,8 @@ interface Report {
   submissionId: string;
   task: string;
   status: string;
-  recording: { clipUrl: string; durationSec: number; device: { platform: string; model?: string } };
+  /** clipAccess "signed": private clip behind a short-lived link (clipUrlExpiresAt); "unlisted": legacy public URL. */
+  recording: { clipUrl: string | null; clipAccess?: "signed" | "unlisted"; clipUrlExpiresAt?: string | null; durationSec: number; device: { platform: string; model?: string } };
   verdict: "pass" | "fail" | "blocked";
   failure: { atSec: number; timecode: string; label: string } | null;
   notes: string | null;
@@ -41,6 +42,10 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
   const [payout, setPayout] = useState<PayoutView | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
+  const [clipNote, setClipNote] = useState<string | null>(null);
+  /** One refresh per failure: set when a refresh starts, cleared once the new link loads. */
+  const clipRetried = useRef(false);
+  const resumeAt = useRef<number | null>(null);
   const run = c.after ?? c.before;
   const submitted = Boolean(run?.verdict);
   // State that survives a reload, read from the case's own mainnet receipts.
@@ -64,6 +69,41 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
       setError(asError(e));
     }
     setBusy(null);
+  }
+
+  /**
+   * A private clip's signed link lives 10 minutes. When the player fails on one
+   * (expired → 403), re-read the report with the free buyer signature (no
+   * payment is attempted here) and retry once with the fresh link.
+   */
+  async function refreshClip(video: HTMLVideoElement) {
+    if (!report || report.recording.clipAccess !== "signed" || clipRetried.current) return;
+    clipRetried.current = true;
+    resumeAt.current = video.currentTime || null;
+    setClipNote("Link expired, refreshing…");
+    try {
+      const h = await buyerHeaders(address, "unlock", report.orderId);
+      const res = await fetch(`/api/x402/results/${encodeURIComponent(report.orderId)}/unlock`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...h } });
+      const body = (await res.json().catch(() => null)) as { report?: Report } | null;
+      if (res.ok && body?.report?.recording.clipUrl) {
+        setReport(body.report);
+        setClipNote(null);
+      } else {
+        setClipNote("Could not refresh the playback link.");
+        setError(bodyError(res.status, body));
+      }
+    } catch (e) {
+      setClipNote("Could not refresh the playback link.");
+      setError(asError(e));
+    }
+  }
+
+  function onClipLoaded(video: HTMLVideoElement) {
+    clipRetried.current = false;
+    if (resumeAt.current !== null) {
+      video.currentTime = resumeAt.current;
+      resumeAt.current = null;
+    }
   }
 
   async function accept() {
@@ -159,12 +199,29 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
       {report && (
         <div className="grid min-w-0 gap-3">
           {reportRun && <Slate run={reportRun} name={runName(run?.label)} story={{ role: reportRole, short: reportRole, tone: report.verdict === "pass" ? "pass" : "fail" }} isSample={false} showLockNote={false} />}
-          <video src={report.recording.clipUrl} controls playsInline preload="metadata" className="w-full max-w-sm rounded-lg bg-black" />
+          {report.recording.clipUrl ? (
+            <video
+              src={report.recording.clipUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full max-w-sm rounded-lg bg-black"
+              onError={(e) => void refreshClip(e.currentTarget)}
+              onLoadedMetadata={(e) => onClipLoaded(e.currentTarget)}
+            />
+          ) : (
+            <span className="text-[13px] text-ink-2">This recording is private and the server cannot create a playback link right now.</span>
+          )}
+          {clipNote && <span className="text-[13px] text-ink-2">{clipNote}</span>}
           <span className="text-[13px] text-ink-2">
             {report.recording.device.model ?? report.recording.device.platform} · {timecode(report.recording.durationSec)}
             {report.notes ? ` · ${report.notes}` : ""}
           </span>
-          <span className="text-[12px] text-ink-3">Unlisted: the link is only given to the buyer who paid to unlock it; it is not access-controlled.</span>
+          <span className="text-[12px] text-ink-3">
+            {report.recording.clipAccess === "signed"
+              ? "Private: the recording plays only through a short-lived link issued to the buyer who paid to unlock it."
+              : "Unlisted: the link is only given to the buyer who paid to unlock it; it is not access-controlled."}
+          </span>
         </div>
       )}
 

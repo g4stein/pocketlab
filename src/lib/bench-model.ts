@@ -219,6 +219,8 @@ export interface SystemStatus {
   selfNetwork: string;
   /** "unpaid-dev": POST /api/cases accepts unfunded cases (dev or POCKETLAB_ALLOW_UNPAID_CASES=1). */
   orderMode: "unpaid-dev" | "x402-required";
+  /** Where new recordings go: "private" = private store + signed links; "unlisted" = public store, unguessable URL; "local" = dev disk. */
+  clipStorage: "private" | "unlisted" | "local" | "misconfigured";
   /** Celo x402 seller: configured when X402_API_KEY and PAYTO_ADDRESS are set. Prices in 6-decimal atomic units. */
   x402: { configured: boolean; orderPriceAtomic: string; unlockPriceAtomic: string; assets: string[] };
   altana: AltanaSessionPublic | null;

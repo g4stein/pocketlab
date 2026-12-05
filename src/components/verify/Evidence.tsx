@@ -183,7 +183,7 @@ export function Evidence({ publicUrl }: { publicUrl: string }) {
       <p className="-mt-2 mb-2 font-mono text-[13px] text-ink-2">{strip.join(" · ")}</p>
 
       <section id="verdict" className="section pt-6!" aria-label="Release verdict">
-        <ReleaseVerdictCard cases={cases.cases} loading={cases.loading} error={cases.error} refresh={cases.refresh} readAt={cases.readAt} />
+        <ReleaseVerdictCard cases={cases.cases} loading={cases.loading} error={cases.error} refresh={cases.refresh} readAt={cases.readAt} clipStorage={status?.clipStorage ?? null} />
       </section>
 
       <Section id="ledger" title="Public ledger" sub="Every settled payment across cases, newest first, with who paid or got paid.">

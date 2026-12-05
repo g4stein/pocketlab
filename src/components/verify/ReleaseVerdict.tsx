@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { runName, targetLine } from "@/components/bench/Slate";
 import { SlateBench } from "@/components/bench/SlateBench";
 import { AttributionChip, CardHead, Chip, CopyButton, EvidenceFoot, Hash, NotApplicable, StepChip, when } from "@/components/ui";
-import type { BenchCase } from "@/lib/bench-model";
+import type { BenchCase, SystemStatus } from "@/lib/bench-model";
 import { isTeamAddress } from "@/lib/celo-config";
 import type { useCases } from "@/lib/client/use-cases";
 import { useNow } from "@/lib/client/use-clock";
@@ -22,7 +22,7 @@ function caseLabel(c: BenchCase, i: number) {
 type CasesState = Pick<ReturnType<typeof useCases>, "cases" | "loading" | "error" | "refresh" | "readAt">;
 
 /** The whole QA loop for one case on one screen: the test outcome, and separately which steps have proof. */
-export function ReleaseVerdictCard({ cases, loading, error, refresh, readAt }: CasesState) {
+export function ReleaseVerdictCard({ cases, loading, error, refresh, readAt, clipStorage = null }: CasesState & { clipStorage?: SystemStatus["clipStorage"] | null }) {
   const now = useNow();
   const funded = useMemo(() => cases.filter((c) => c.source === "store" && c.fundedOnchain), [cases]);
   const [pick, setPick] = useState<string | null>(null);
@@ -148,8 +148,11 @@ export function ReleaseVerdictCard({ cases, loading, error, refresh, readAt }: C
             )}
 
             <p className="text-[13px] text-ink-2">
-              Built only from public evidence: <span className="font-mono">GET /api/cases</span> and Celo mainnet. The recording is unlisted, not access-controlled: its link is only
-              given to the buyer who paid to unlock it. A step is verified only with a settled transaction, a tag-checked payout, or a recorded, Self-verified run.
+              Built only from public evidence: <span className="font-mono">GET /api/cases</span> and Celo mainnet.{" "}
+              {clipStorage === "private"
+                ? "New recordings are stored privately and play only through short-lived links issued to the buyer who paid to unlock them."
+                : "The recording is unlisted, not access-controlled: its link is only given to the buyer who paid to unlock it."}{" "}
+              A step is verified only with a settled transaction, a tag-checked payout, or a recorded, Self-verified run.
             </p>
           </>
         )}
