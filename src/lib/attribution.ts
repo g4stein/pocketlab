@@ -58,6 +58,47 @@ export function getCeloPublicClient(): CeloPublicClient {
 }
 
 /**
+ * Public RPCs tried after CELO_RPC_URL when it has no record of a tx or its
+ * receipt. On 2026-12-04 forno and dRPC answered `null` for the receipts of
+ * our Altana payouts while Ankr returned them, so a single RPC made tagged
+ * txs look untagged.
+ */
+export const CELO_FALLBACK_RPC_URLS: readonly string[] = ["https://rpc.ankr.com/celo"];
+
+/** CELO_RPC_URL first, then CELO_RPC_FALLBACK_URLS (comma-separated; set it to "none" to disable), de-duplicated. */
+export function celoRpcUrls(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.CELO_RPC_FALLBACK_URLS?.trim();
+  const fallbacks = raw === undefined || raw === "" ? CELO_FALLBACK_RPC_URLS : raw.toLowerCase() === "none" ? [] : raw.split(",").map((u) => u.trim()).filter(Boolean);
+  return [...new Set([celoRpcUrl(env), ...fallbacks])];
+}
+
+let publicClients: readonly CeloPublicClient[] | undefined;
+
+/** Primary client followed by the fallbacks, for reads where one RPC's `null` is not an answer. */
+export function getCeloPublicClients(): readonly CeloPublicClient[] {
+  publicClients ??= [getCeloPublicClient(), ...celoRpcUrls().slice(1).map((u) => createCeloPublicClient(u))];
+  return publicClients;
+}
+
+/** Narrow read surface used by verifyAttributionTx, so tests can pass plain fakes. */
+export type TxReader = Pick<CeloPublicClient, "getTransaction" | "getTransactionReceipt">;
+
+const asList = (c: TxReader | readonly TxReader[]): readonly TxReader[] => (Array.isArray(c) ? (c as readonly TxReader[]) : [c as TxReader]);
+
+/** First receipt any client returns. Throws the last error when none has it. */
+export async function getReceiptWithFallback(hash: Hex, clients: TxReader | readonly TxReader[] = getCeloPublicClients()) {
+  let last: unknown = new Error(`No receipt for ${hash}`);
+  for (const c of asList(clients)) {
+    try {
+      return await c.getTransactionReceipt({ hash });
+    } catch (err) {
+      last = err;
+    }
+  }
+  throw last;
+}
+
+/**
  * viem wallet client for local EOA scripts that appends our ERC-8021 tag to
  * every `sendTransaction` / `writeContract` (including plain value transfers).
  * Refuses to build if the tag is blank or malformed.
@@ -151,34 +192,44 @@ const WRAPPER_TARGETS = new Set(lower([...Object.values(ORCHESTRATOR_ADDRESSES),
  *    ERC-4337 bundles.
  * 3. Fallback: decode the raw outer calldata suffix. For a wrapper call this
  *    is reported with `credited: false`.
+ *
+ * Each read tries the clients in order until one has the tx / receipt
+ * (see CELO_FALLBACK_RPC_URLS). 404 only when every client says not found.
  */
-export async function verifyAttributionTx(hash: Hex, client: CeloPublicClient = getCeloPublicClient()): Promise<VerifyTagResult> {
-  let fetched: MinimalTx;
-  try {
-    const t = await client.getTransaction({ hash });
-    fetched = { input: t.input, to: t.to ?? null, from: t.from, blockNumber: t.blockNumber ?? null };
-  } catch (err) {
-    const name = err instanceof Error ? err.name : "";
-    if (name === "TransactionNotFoundError") {
+export async function verifyAttributionTx(hash: Hex, clients: TxReader | readonly TxReader[] = getCeloPublicClients()): Promise<VerifyTagResult> {
+  const list = asList(clients);
+  let fetched: MinimalTx | null = null;
+  let notFound = 0;
+  for (const c of list) {
+    try {
+      const t = await c.getTransaction({ hash });
+      fetched = { input: t.input, to: t.to ?? null, from: t.from, blockNumber: t.blockNumber ?? null };
+      break;
+    } catch (err) {
+      if (err instanceof Error && err.name === "TransactionNotFoundError") notFound += 1;
+    }
+  }
+  if (!fetched) {
+    if (notFound === list.length) {
       return { ok: false, status: 404, code: "TX_NOT_FOUND", message: `No transaction ${hash} on Celo mainnet (chain ${CELO_CHAIN_ID}).` };
     }
     return { ok: false, status: 502, code: "RPC_ERROR", message: "The Celo RPC did not answer. Try again in a few seconds." };
   }
   const tx = fetched;
 
-  let receiptStatus: "success" | "reverted" | "pending" = "pending";
+  let receipt: Awaited<ReturnType<TxReader["getTransactionReceipt"]>> | null = null;
   try {
-    const r = await client.getTransactionReceipt({ hash });
-    receiptStatus = r.status;
+    receipt = await getReceiptWithFallback(hash, list);
   } catch {
-    receiptStatus = "pending";
+    receipt = null;
   }
+  const receiptStatus: "success" | "reverted" | "pending" = receipt?.status ?? "pending";
 
-  // Hand verifyTx the tx we already have; it still fetches the receipt for wrapper calls.
+  // Hand verifyTx the tx and receipt we already have (it needs the receipt for wrapper calls).
   const txClient: TxClient = {
     getTransaction: async () => ({ input: tx.input, to: tx.to }),
     getTransactionReceipt: async (args) => {
-      const r = await client.getTransactionReceipt({ hash: args.hash });
+      const r = receipt && args.hash.toLowerCase() === hash.toLowerCase() ? receipt : await getReceiptWithFallback(args.hash, list);
       return { status: r.status, logs: r.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data })) };
     },
   };

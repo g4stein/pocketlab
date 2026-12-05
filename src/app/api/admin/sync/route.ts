@@ -52,7 +52,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return badRequest("Invalid sync payload", parsed.error);
 
   const client = getCeloPublicClient();
-  const tx = defaultTxValidationDeps(client);
+  const tx = defaultTxValidationDeps();
   const store = getStore();
   try {
     let session = null;
