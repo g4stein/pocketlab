@@ -27,20 +27,34 @@ export function truncateMiddle(value: string, head = 6, tail = 4): string {
 }
 
 /** Atomic units → fixed-decimal string without floating point loss. */
-export function formatUnits(atomic: string | bigint, decimals: number, fractionDigits = 2): string {
+/**
+ * Atomic units → decimal string with thousands separators.
+ *
+ * Without `fractionDigits` the amount is exact: at least 2 decimals, more when
+ * the value needs them (up to 6), so 1000 atomic USD₮ reads "0.001", never
+ * "0.00". Pass `fractionDigits` to truncate to a fixed precision on purpose.
+ */
+export function formatUnits(atomic: string | bigint, decimals: number, fractionDigits?: number): string {
   const v = typeof atomic === "bigint" ? atomic : BigInt(atomic || "0");
   const neg = v < BigInt(0);
   const abs = neg ? -v : v;
   const base = BigInt(10) ** BigInt(decimals);
   const whole = abs / base;
   const frac = abs % base;
-  let fracStr = frac.toString().padStart(decimals, "0").slice(0, fractionDigits);
-  if (fractionDigits > 0) fracStr = fracStr.padEnd(fractionDigits, "0");
+  const full = frac.toString().padStart(decimals, "0");
+  let digits: number;
+  if (fractionDigits !== undefined) digits = fractionDigits;
+  else {
+    const significant = full.replace(/0+$/, "").length;
+    digits = Math.min(Math.max(significant, 2), Math.max(Math.min(decimals, 6), 2));
+  }
+  let fracStr = full.slice(0, digits);
+  if (digits > 0) fracStr = fracStr.padEnd(digits, "0");
   const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${neg ? "-" : ""}${wholeStr}${fractionDigits > 0 ? `.${fracStr}` : ""}`;
+  return `${neg ? "-" : ""}${wholeStr}${digits > 0 ? `.${fracStr}` : ""}`;
 }
 
-export function formatToken(atomic: string | undefined, token: TokenSymbol = "USDT", fractionDigits = 2) {
+export function formatToken(atomic: string | undefined, token: TokenSymbol = "USDT", fractionDigits?: number) {
   if (!atomic) return "—";
   return `${formatUnits(atomic, TOKENS[token].decimals, fractionDigits)} ${TOKENS[token].displaySymbol}`;
 }
