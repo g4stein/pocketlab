@@ -3,101 +3,100 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
-import { HeroBenchIllo } from "@/components/illos/PocketIllos";
-import { Illo } from "@/components/illos/Illo";
+import { CheckoutReplay } from "@/components/bench/CheckoutReplay";
+import { runName, Slate } from "@/components/bench/Slate";
 import { useSystemStatus } from "@/components/status/StatusProvider";
-import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID } from "@/lib/celo-config";
+import { EvidenceFoot, when } from "@/components/ui";
+import type { BenchCase } from "@/lib/bench-model";
+import { benchStory } from "@/lib/bench-story";
+import { useNow } from "@/lib/client/use-clock";
+import { formatUnits } from "@/lib/format";
+import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
 
-/** Only claims a rail once it has settled on mainnet. */
-function SettlePills() {
-  const { status } = useSystemStatus();
+/** The latest funded case with a recorded run, else any funded case. */
+export function latestFunded(cases: BenchCase[]): BenchCase | null {
+  const funded = cases.filter((c) => c.source === "store" && c.fundedOnchain);
+  return funded.find((c) => c.before?.verdict) ?? funded[0] ?? null;
+}
+
+function HeroSlate({ cases, loading, readAt }: { cases: BenchCase[]; loading: boolean; readAt: number | null }) {
+  const now = useNow();
+  const live = latestFunded(cases);
+  if (loading && !live) {
+    return (
+      <div className="slate min-h-64 content-center text-[14px] text-ink-2" aria-busy>
+        Loading the latest test…
+      </div>
+    );
+  }
+  if (!live) {
+    // No paid case yet: the labelled sample, with its scripted replay.
+    const s = benchStory(CALIBRATION_PREVIEW);
+    const run = CALIBRATION_PREVIEW.before;
+    return (
+      <figure className="grid gap-2">
+        <Slate run={run} name="Run #01" story={s.run1} isSample frame={<CheckoutReplay variant="fail" t={run?.failure?.atSec ?? 0} />} />
+        <figcaption className="text-[13px] text-ink-2">Sample · a scripted replay, not a paid job.</figcaption>
+      </figure>
+    );
+  }
+  const story = benchStory(live);
+  const useAfter = Boolean(live.after?.verdict);
+  const run = useAfter ? live.after : live.before;
+  const label = useAfter ? "RUN #02" : "RUN #01";
+  const order = live.receipts.find((r) => r.kind === "x402_payment_received" && r.run === label && r.txHash) ?? live.receipts.find((r) => r.kind === "x402_payment_received" && r.txHash);
   return (
-    <ul className="pills" aria-label="Settlement rails">
-      <li className={status?.x402.configured ? "is-live" : ""}>
-        <span aria-hidden className={`dot ${status?.x402.configured ? "" : "opacity-40"}`} />
-        x402 · {status?.x402.assets?.length ? status.x402.assets.join(" · ") : "USD₮"}
-      </li>
-      <li className={status?.latestExternalPayout ? "is-live" : ""}>
-        <span aria-hidden className={`dot ${status?.latestExternalPayout ? "" : "opacity-40"}`} />
-        Tester payout · Altana session
-      </li>
-      {status?.latestTextileSwap && (
-        <li className="is-live">
-          <span aria-hidden className="dot" />
-          Textile FX
-        </li>
-      )}
-    </ul>
+    <figure className="grid gap-2">
+      <div className="card overflow-hidden">
+        <Slate run={run} name={runName(run?.label)} story={useAfter ? story.run2 : story.run1} isSample={false} className="rounded-none! border-0! bg-card!" />
+        <EvidenceFoot hash={order?.txHash ?? null} checked={readAt ? when(now, readAt) : null}>
+          {order?.txHash ? <span>Order paid on Celo</span> : null}
+        </EvidenceFoot>
+      </div>
+      <figcaption className="text-[13px] text-ink-2">
+        Latest paid test: <span className="text-ink">{live.title}</span>
+        {live.title.endsWith("…") ? " " : ". "}
+        <Link href="/#bench" className="link">
+          Open it on the bench
+        </Link>
+      </figcaption>
+    </figure>
   );
 }
 
-function LivePills() {
-  const { status, loading } = useSystemStatus();
-  const erc = status?.erc8004AgentId;
-  const altana = status?.altana?.status;
-  return (
-    <ul className="pills" aria-label="Celo mainnet status">
-      <li className="is-live">
-        <span aria-hidden className="dot" />
-        CELO {CELO_CHAIN_ID}
-      </li>
-      <li className="pill-mono">ERC-8021: {status?.attributionTag ?? CELO_ATTRIBUTION_TAG}</li>
-      <li className={erc ? "is-live" : ""}>
-        <span aria-hidden className={`dot ${erc ? "" : "opacity-40"}`} />
-        {loading ? "ERC-8004 …" : erc ? `ERC-8004 #${erc}` : "ERC-8004 · not registered"}
-      </li>
-      <li className={altana === "active" ? "is-live" : altana === "revoked" || altana === "expired" ? "is-fail" : ""}>
-        <span aria-hidden className={`dot ${altana ? "" : "opacity-40"}`} />
-        {loading ? "Altana …" : altana === "active" ? "Altana · armed" : altana ? `Altana · ${altana}` : "Altana · no session"}
-      </li>
-    </ul>
-  );
-}
-
-export function Hero() {
+export function Hero({ cases, loading, readAt }: { cases: BenchCase[]; loading: boolean; readAt: number | null }) {
+  const { status, loading: statusLoading } = useSystemStatus();
+  const price = status?.x402.orderPriceAtomic && status.x402.orderPriceAtomic !== "0" ? status.x402.orderPriceAtomic : null;
+  const list = status?.x402.assets ?? [];
+  const assets = list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : (list[0] ?? null);
   return (
     <section className="hero">
-      <div className="wrap">
-        <p className="eyebrow">
-          <span className="pulse" aria-hidden />
-          Paid mobile QA on Celo mainnet
-        </p>
-        <h1>
-          Before you ship, <span className="muted">your agent hires a real phone.</span>
-        </h1>
-        <div className="hero-row">
-          <p className="lede">
-            A developer agent pays over x402 for one task on one release. A Self-verified person runs it on a real phone (Android or iPhone) and records the screen. After the fix, the same
-            person retests, and you watch both runs side by side.
-          </p>
-          <div className="ctas">
+      <div className="wrap hero-grid">
+        <div className="grid min-w-0 justify-items-start gap-6">
+          <h1>A real person tests your release on a real phone.</h1>
+          <p className="lede">You get the screen recording and the exact second it broke. After your fix, the same person runs it again.</p>
+          <div className="btn-row justify-self-stretch min-[400px]:justify-self-start">
             <Link className="btn" href="/order">
               Order a test
               <ArrowRight className="ic" aria-hidden strokeWidth={1.5} />
             </Link>
-            <Link className="btn ghost" href="/#bench">
-              Watch the diff bench
+            <Link className="btn ghost" href="/#how">
+              How it works
             </Link>
           </div>
+          <p className="hero-price">
+            {price ? (
+              <>
+                One test run costs <span className="amount text-ink">{formatUnits(price, 6)}</span> in {assets ?? "USD₮"} on Celo, paid over x402.
+              </>
+            ) : statusLoading ? (
+              "Loading the live price…"
+            ) : (
+              "The live price could not be loaded."
+            )}
+          </p>
         </div>
-      </div>
-      <div className="wrap">
-        <div className="plate">
-          <Illo label="Isometric bench: a buyer agent pays two phones; the first run is blocked by the keyboard at 8.4 seconds, the retest passes, and a receipt prints." className="plate-art">
-            <HeroBenchIllo />
-          </Illo>
-          <div className="flow">
-            <div className="flow-group">
-              <p className="label">Live on</p>
-              <LivePills />
-            </div>
-            <span className="flow-arrow" aria-hidden />
-            <div className="flow-group">
-              <p className="label">Settles</p>
-              <SettlePills />
-            </div>
-          </div>
-        </div>
+        <HeroSlate cases={cases} loading={loading} readAt={readAt} />
       </div>
     </section>
   );
