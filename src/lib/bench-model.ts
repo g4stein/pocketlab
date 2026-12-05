@@ -51,7 +51,7 @@ export interface BenchRun {
   label: string;
   kind: "first_attempt" | "retest";
   verdict: "pass" | "fail" | "blocked" | null;
-  /** https or same-origin clip. Null for the calibration preview (it uses the SVG replay). */
+  /** https or same-origin clip. Null when locked, and for the sample preview (it uses the SVG replay). */
   clipUrl: string | null;
   /** True when a recording exists but its clip and failure label wait for the buyer's x402 unlock. */
   locked: boolean;
@@ -65,12 +65,21 @@ export interface BenchRun {
 
 export type ReceiptStatus = "settled" | "awaiting" | "blocked" | "simulated";
 
+/**
+ * Which run an order, unlock or payout line belongs to. "RUN #02" is only the
+ * retest shown as Run #02 (the latest one); receipts of older retests of the
+ * same case are "EARLIER RETEST" and never satisfy a Run #02 step.
+ */
+export type ReceiptRun = "RUN #01" | "RUN #02" | "EARLIER RETEST";
+
 export interface BenchReceiptLine {
   id: string;
-  /** Machine kind of the receipt (absent on preview lines). */
+  /** Machine kind of the receipt (absent on most preview lines). */
   kind?: ReceiptKind;
-  /** "RUN #01" / "RUN #02" for order, unlock and payout lines. */
-  run?: "RUN #01" | "RUN #02";
+  /** Run label for order, unlock and payout lines. */
+  run?: ReceiptRun;
+  /** The store case this receipt was recorded against (the original or one of its retests). */
+  caseId?: string;
   /** Short machine label, e.g. "X402 · RUN #01". */
   step: string;
   title: string;

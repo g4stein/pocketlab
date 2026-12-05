@@ -59,9 +59,10 @@ const LOADING = <span className="text-ink-3">Loading…</span>;
 /** One-line middle-truncated address (0x8004…a432). The full value is in the tooltip and the row's Copy button. */
 function Addr({ value, prefix }: { value: string; prefix?: string }) {
   return (
-    <span className="whitespace-nowrap" title={value}>
-      {prefix && <span className="font-sans text-[14px]">{prefix} </span>}
-      {truncateMiddle(value, 6, 4)}
+    // The prefix may wrap onto its own line on narrow cards; the short address never splits.
+    <span title={value}>
+      {prefix && <span className="font-sans text-[14px] break-words">{prefix} </span>}
+      <span className="whitespace-nowrap">{truncateMiddle(value, 6, 4)}</span>
     </span>
   );
 }
@@ -236,7 +237,7 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
     <div className="wrap pb-16">
       <PageHead
         no="04"
-        kicker="Judge verifier · one-screen audit"
+        kicker="Evidence · every claim with its proof"
         title="Every claim,"
         muted="with the value behind it."
         sub={
@@ -248,7 +249,7 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
         aside={<Status tone={error ? "bad" : s ? "ok" : loading ? "idle" : "warn"}>{loading ? "Reading…" : error ? `Error: ${error}` : `Read ${s?.generatedAt.slice(11, 19)} UTC`}</Status>}
       />
 
-      <ReleaseVerdictCard cases={cases.cases} loading={cases.loading} error={cases.error} />
+      <ReleaseVerdictCard cases={cases.cases} loading={cases.loading} error={cases.error} refresh={cases.refresh} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2 2xl:grid-cols-3">
         <Cell code="J1" title="Single agent wallet" tone={s?.agentWallet ? "ok" : loading ? "idle" : "warn"} stateText={s?.agentWallet ? "Configured" : waiting("Not set")}>
@@ -365,7 +366,7 @@ export function JudgeVerifier({ publicUrl }: { publicUrl: string }) {
         </Cell>
       </div>
 
-      <PublicLedger cases={cases.cases} loading={cases.loading} />
+      <PublicLedger cases={cases.cases} loading={cases.loading} error={cases.error} />
 
       <section className="band on-dark mt-12! rounded-3xl px-5 py-10! sm:px-10" aria-labelledby="curl-title">
         <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center">
