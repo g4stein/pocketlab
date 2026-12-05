@@ -1,19 +1,20 @@
 "use client";
 
-import { ArrowUpRight, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, Smartphone, TriangleAlert, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
+import { Rail, targetLine } from "@/components/bench/Slate";
 import { TesterIllo } from "@/components/illos/PocketIllos";
 import { SelfIdentity, type TesterIdentity } from "@/components/tester/SelfIdentity";
 import { Illo } from "@/components/illos/Illo";
-import { ApiNotice, CardHead, PageHead, Segmented, SourceBadge, Status } from "@/components/ui";
+import { ApiNotice, CardHead, Chip, PageHead, SampleChip, Segmented } from "@/components/ui";
 import type { ApiError, BenchCase, TextileQuoteResponse } from "@/lib/bench-model";
 import { PAYOUT_LOCAL_TOKENS, TOKENS, type TokenSymbol } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { signAgentRequest } from "@/lib/client/self-tester";
 import { useCases } from "@/lib/client/use-cases";
 import { detectDevice, type DetectedDevice } from "@/lib/client/device";
-import { formatToken, isAddress, networkLabel, platformLabel, timecode, viewportLabel } from "@/lib/format";
+import { formatToken, isAddress, platformLabel, timecode } from "@/lib/format";
 import { isRipioToken } from "@/lib/ripio";
 import { PRACTICE_LABEL, switchNeedsConfirm, testerDeskView } from "@/lib/tester-desk";
 import { CLIP_EXT, MAX_CLIP_BYTES, MAX_MULTIPART_BYTES_ON_VERCEL, type ClipMime } from "@/lib/video";
@@ -35,39 +36,31 @@ const FIAT_NAME: Record<string, string> = {
   IDR: "Indonesian rupiah",
 };
 
-function Step({ n, title, children, aside }: { n: string; title: string; children: ReactNode; aside?: ReactNode }) {
-  return (
-    <section className="card min-w-0">
-      <CardHead no={n} title={title} aside={aside} />
-      <div className="p-5 sm:p-6">{children}</div>
-    </section>
-  );
-}
-
 function QuoteView({ q }: { q: TextileQuoteResponse }) {
   const to = q.corridor.to;
   if (q.status !== "preview" || !q.buyAmount) {
     return (
-      <span className="text-[15px] text-warn">
+      <span className="text-warn">
         No Textile FX liquidity for this size right now ({q.noQuoteReason ?? "no_quote"}).{q.retryAfterMs ? ` Try again in ${Math.ceil(q.retryAfterMs / 1000)} s.` : ""}
       </span>
     );
   }
   return (
-    <div className="grid gap-2 text-[15px]">
+    <div className="grid gap-1">
       <span>
-        {formatToken(q.sellAmount)} → <strong className="font-medium">≈ {formatToken(q.buyAmount, to, TOKENS[to].decimals > 2 ? 2 : 0)}</strong>
+        <span className="amount">{formatToken(q.sellAmount)}</span> is about <strong className="amount font-semibold">{formatToken(q.buyAmount, to, TOKENS[to].decimals > 2 ? 2 : 0)}</strong>{" "}
+        <span className="text-ink-2">· indicative</span>
       </span>
       <span className="font-mono text-[12px] text-ink-2">
-        1 USD₮ = {q.rate} {q.corridor.toDisplay} · fee {q.feeAmount ? formatToken(q.feeAmount, "USDT", 4) : "—"} · Textile FX RFQ v2 preview, indicative
+        1 USD₮ = {q.rate} {q.corridor.toDisplay} · fee {q.feeAmount ? formatToken(q.feeAmount, "USDT", 4) : "none"} · Textile FX preview quote; the rate is fixed at payout time
       </span>
       {isRipioToken(to) &&
         (q.ripioUrl ? (
-          <a href={q.ripioUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[13px] text-accent-ink underline underline-offset-3">
+          <a href={q.ripioUrl} target="_blank" rel="noopener noreferrer" className="link inline-flex items-center gap-1 text-[13px]">
             Ripio ramp preview · cash out {q.corridor.toDisplay} <ArrowUpRight size={12} aria-hidden />
           </a>
         ) : (
-          <span className="text-[13px] text-ink-3">Add your payout address to build the Ripio cash-out link.</span>
+          <span className="text-[13px] text-ink-2">Add your payout address to build the Ripio cash-out link.</span>
         ))}
     </div>
   );
@@ -120,6 +113,10 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
   const [slip, setSlip] = useState<Slip | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
+  const previewRef = useRef<HTMLVideoElement>(null);
+  const [markLocked, setMarkLocked] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [pinKey, setPinKey] = useState(0);
 
   useEffect(
     () => () => {
@@ -260,251 +257,314 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
     }
   }
 
+  /** Mark the second: scrubbing moves the playhead and the clip; releasing drops the pin and locks the timecode. */
+  function scrubTo(t: number) {
+    setMarkLocked(false);
+    setScrubbing(true);
+    setFailAt(Math.min(maxT, Math.max(0, t)));
+    const v = previewRef.current;
+    if (v && Number.isFinite(v.duration)) v.currentTime = Math.min(t, v.duration);
+  }
+  function releaseMark() {
+    setScrubbing(false);
+    setMarkLocked(true);
+    setPinKey((k) => k + 1);
+    navigator.vibrate?.(10);
+  }
+
+  const reason = busy
+    ? busy
+    : !clip
+      ? "Add a recording to continue."
+      : !isPreview && duration === null
+        ? "Reading the clip length…"
+        : outcome === "bug" && !failLabel.trim()
+          ? "Describe what broke."
+          : !addressOk && !isPreview
+            ? "Add a valid payout address."
+            : !isPreview && !identity.verified
+              ? "Verify your tester ID with Self (step 2)."
+              : deviceProblem
+                ? "Open this page on the right phone."
+                : isPreview
+                  ? "Practice run: nothing is paid."
+                  : `Ready: ${formatToken(bounty.rewardUsdt)} when the buyer accepts your run.`;
+  const localTokens = PAYOUT_TOKENS.filter((t) => t !== "USDT");
+
   return (
     <div className="grid min-w-0 content-start gap-6">
-          <Step n="3" title="Screen recording">
-            <label className="relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line-2 bg-bg p-5 text-center transition-colors hover:bg-bg-2">
-              <input type="file" accept="video/mp4,video/webm" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
-              {clip ? (
-                <>
-                  <video
-                    src={clip.url}
-                    muted
-                    playsInline
-                    controls
-                    preload="metadata"
-                    onLoadedMetadata={(e) => {
-                      const v = e.currentTarget;
-                      const apply = (d: number) => {
-                        setDuration(d);
-                        setFailAt((f) => Math.min(f, d));
-                      };
-                      if (Number.isFinite(v.duration)) return apply(v.duration);
-                      // Chrome's MediaRecorder WebM has no duration in its header (Infinity):
-                      // seek past the end so the browser computes it, then rewind.
-                      const onChange = () => {
-                        if (!Number.isFinite(v.duration)) return;
-                        v.removeEventListener("durationchange", onChange);
-                        apply(v.duration);
-                        v.currentTime = 0;
-                      };
-                      v.addEventListener("durationchange", onChange);
-                      v.currentTime = Number.MAX_SAFE_INTEGER;
-                    }}
-                    className="max-h-64 w-auto rounded-xl border border-line bg-black"
-                  />
-                  <span className="font-mono text-[13px]">
-                    {clip.name} · {(clip.size / 1024 / 1024).toFixed(1)} MB · {duration ? timecode(duration) : "reading…"}
-                  </span>
-                  <span className="text-[13px] text-ink-3 underline">Tap to replace</span>
-                </>
-              ) : (
-                <>
-                  <span aria-hidden className="grid h-12 w-12 place-items-center rounded-full bg-tint text-accent-ink">
-                    <Upload size={20} />
-                  </span>
-                  <span className="text-[17px] font-medium">Tap to add a screen recording</span>
-                  <span className="text-[13px] text-ink-3">MP4 or WebM, up to {MAX_CLIP_MB} MB. It uploads only when you submit.</span>
-                </>
-              )}
-            </label>
-            {clipError && <p className="mt-2 text-[14px] text-fail">{clipError}</p>}
-
-            <div className="mt-5 grid gap-2">
-              <span className="label">Outcome</span>
-              <Segmented
-                size="lg"
-                label="Outcome"
-                value={outcome}
-                onChange={setOutcome}
-                options={[
-                  { value: "bug", label: <span className="inline-flex items-center gap-2"><span aria-hidden className="dot text-fail" />Bug found</span> },
-                  { value: "pass", label: <span className="inline-flex items-center gap-2"><span aria-hidden className="dot text-accent" />Passed</span> },
-                ]}
-              />
-            </div>
-
-            {outcome === "bug" && (
-              <div className="mt-5 grid gap-3 rounded-2xl border border-fail/30 bg-fail-tint p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="label text-fail!">Failure timestamp</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={maxT}
-                    step={0.1}
-                    value={failAt}
-                    onChange={(e) => setFailAt(Math.min(maxT, Math.max(0, Number(e.target.value) || 0)))}
-                    className="field field-mono min-h-11! w-28 text-right tabular-nums"
-                    aria-label="Failure timestamp in seconds"
-                  />
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={maxT}
-                  step={0.1}
-                  value={failAt}
-                  onChange={(e) => setFailAt(Number(e.target.value))}
-                  className="h-10 w-full accent-[var(--fail)]"
-                  aria-label="Failure timestamp"
+      <section className="card">
+        <CardHead title={<><span className="mr-2 text-ink-3">3</span>Recording</>} />
+        <div className="card-body gap-5!">
+          <label className="relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-[8px] border border-dashed border-line-2 bg-well p-5 text-center transition-colors hover:bg-bg-2">
+            <input type="file" accept="video/mp4,video/webm" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
+            {clip ? (
+              <>
+                <video
+                  ref={previewRef}
+                  src={clip.url}
+                  muted
+                  playsInline
+                  controls
+                  preload="metadata"
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    const apply = (d: number) => {
+                      setDuration(d);
+                      setFailAt((f) => Math.min(f, d));
+                    };
+                    if (Number.isFinite(v.duration)) return apply(v.duration);
+                    // Chrome's MediaRecorder WebM has no duration in its header (Infinity):
+                    // seek past the end so the browser computes it, then rewind.
+                    const onChange = () => {
+                      if (!Number.isFinite(v.duration)) return;
+                      v.removeEventListener("durationchange", onChange);
+                      apply(v.duration);
+                      v.currentTime = 0;
+                    };
+                    v.addEventListener("durationchange", onChange);
+                    v.currentTime = Number.MAX_SAFE_INTEGER;
+                  }}
+                  className="max-h-64 w-auto rounded-[8px] border border-line bg-black"
                 />
-                <div className="flex justify-between font-mono text-[12px] text-ink-3 tabular-nums">
-                  <span>{timecode(0)}</span>
-                  <span className="text-fail">{timecode(failAt)}</span>
-                  <span>{timecode(maxT)}</span>
-                </div>
-                <input className="field" value={failLabel} maxLength={120} onChange={(e) => setFailLabel(e.target.value)} placeholder="What broke? e.g. CTA hidden by keyboard" aria-label="What broke" />
-              </div>
-            )}
-          </Step>
-
-          <Step n="4" title="Payout currency">
-            <div role="radiogroup" aria-label="Payout currency" className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-              {PAYOUT_TOKENS.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  role="radio"
-                  aria-checked={token === t}
-                  onClick={() => pickToken(t)}
-                  className={`grid min-h-14 place-content-center rounded-xl border text-[14px] font-medium transition-colors ${
-                    token === t ? "border-transparent bg-btn text-btn-ink" : "border-line bg-bg hover:bg-bg-2"
-                  }`}
-                >
-                  {TOKENS[t].displaySymbol}
-                  <span className="font-mono text-[11px] font-normal opacity-70">{TOKENS[t].fiat}</span>
-                </button>
-              ))}
-            </div>
-            <div className="mt-4 grid gap-2 rounded-xl border border-dashed border-line-2 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="label">Textile FX quote</span>
-                <span className="text-[13px] text-ink-3">{FIAT_NAME[TOKENS[token].fiat]}</span>
-              </div>
-              {token === "USDT" ? (
-                <span className="text-[15px]">
-                  {isPreview ? "Practice job: nothing is paid." : `${formatToken(bounty.rewardUsdt)} in USD₮ with no conversion, sent when the buyer accepts your run.`}
+                <span className="font-mono text-[13px] [overflow-wrap:anywhere]">
+                  {clip.name} · {(clip.size / 1024 / 1024).toFixed(1)} MB · {duration ? timecode(duration) : "reading…"}
                 </span>
-              ) : qs === "loading" ? (
-                <span className="text-[15px] text-warn">Requesting a quote…</span>
-              ) : qs && qs.ok ? (
-                <QuoteView q={qs} />
-              ) : qs ? (
-                <ApiNotice error={qs} />
-              ) : null}
-            </div>
-            <label className="mt-4 grid gap-2">
-              <span className="label">Payout address {isPreview && <span className="tracking-normal normal-case">· optional in practice</span>}</span>
-              <input
-                className="field field-mono"
-                value={payoutAddress}
-                onChange={(e) => {
-                  const v = e.target.value.trim();
-                  setPayoutAddress(v);
-                  // A valid address lets the quote carry a real Ripio ramp link for LatAm corridors.
-                  if (isAddress(v) && token !== "USDT" && isRipioToken(token)) void pickToken(token, v);
-                }}
-                placeholder="0x…"
-                spellCheck={false}
-                autoComplete="off"
-                aria-invalid={payoutAddress.length > 0 && !addressOk}
-              />
-            </label>
-          </Step>
+                <span className="text-[13px] text-ink-2 underline">Tap to replace</span>
+              </>
+            ) : (
+              <>
+                <span aria-hidden className="grid h-12 w-12 place-items-center rounded-full border border-line-2 text-ink">
+                  <Upload size={20} />
+                </span>
+                <span className="text-[17px] font-medium">Add your screen recording</span>
+                <span className="text-[13px] text-ink-2">MP4 or WebM, up to {MAX_CLIP_MB} MB. It uploads only when you submit.</span>
+              </>
+            )}
+          </label>
+          {clipError && <p className="text-[14px] text-fail">{clipError}</p>}
 
-          <div className="grid gap-3">
-            <button type="button" onClick={submit} disabled={!canSubmit || Boolean(busy)} className="btn h-14! w-full text-[16px]!">
-              {busy ?? (isPreview ? "Submit · practice receipt (not paid)" : "Submit recording")}
-            </button>
-            {deviceProblem && (
-              <p role="alert" className="rounded-xl border border-warn/40 bg-bg-2 p-3 text-center text-[14px] text-warn">
-                {deviceProblem}
-              </p>
-            )}
-            {!canSubmit && !deviceProblem && (
-              <p className="text-center text-[13px] text-ink-3">
-                {!clip
-                  ? "Add a recording to continue."
-                  : !isPreview && duration === null
-                    ? "Reading the clip length…"
-                    : outcome === "bug" && !failLabel.trim()
-                      ? "Describe what broke."
-                      : !addressOk && !isPreview
-                        ? "Add a valid payout address."
-                        : "Verify your tester ID with Self (step 2)."}
-              </p>
-            )}
-            {device && !isPreview && !deviceProblem && <p className="text-center text-[12px] text-ink-3">Recorded on {device.label}</p>}
-            {slip?.kind === "error" && <ApiNotice error={slip.error} />}
-            {slip?.kind === "done" && (
-              <div role="status" className="card swap p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">Recording submitted</span>
-                  <Status tone="ok">Self-verified</Status>
-                </div>
-                <dl className="mt-4 grid gap-2 text-[14px]">
-                  {[
-                    ["Submission", slip.submissionId],
-                    ["Verdict", slip.verdict],
-                    ["Tester", slip.agentId ? `Self Agent ID #${slip.agentId}` : "—"],
-                    ["Payout", `${slip.payoutLine}, sent automatically when the buyer accepts your run. Not paid yet.`],
-                  ].map(([k, v]) => (
-                    <div key={k} className="grid grid-cols-[96px_1fr] gap-3 border-t border-line pt-2">
-                      <dt className="label pt-0.5">{k}</dt>
-                      <dd className="break-words">{v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            )}
-            {slip?.kind === "preview" && (
-              <div role="status" className="card swap p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">Practice receipt · nothing is paid</span>
-                  <SourceBadge source="preview" fundedOnchain={false} previewText="PRACTICE · NOT PAID" />
-                </div>
-                <dl className="mt-4 grid gap-2 text-[14px]">
-                  {slip.lines.map(([k, v]) => (
-                    <div key={k} className="grid grid-cols-[96px_1fr] gap-3 border-t border-line pt-2">
-                      <dt className="label pt-0.5">{k}</dt>
-                      <dd>{k === "Mainnet tx" ? <span className="tick awaiting font-mono text-[12px] uppercase">{v}</span> : v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            )}
+          <div className="grid gap-2">
+            <span className="label">Outcome</span>
+            <Segmented
+              size="lg"
+              label="Outcome"
+              value={outcome}
+              onChange={setOutcome}
+              options={[
+                { value: "bug", label: "It broke" },
+                { value: "pass", label: "It worked" },
+              ]}
+            />
           </div>
+
+          {outcome === "bug" && (
+            <div className="grid gap-4">
+              <div className="slate">
+                <div className="slate-head">
+                  <div className="min-w-0">
+                    <h3 className="slate-run">Mark the second it broke</h3>
+                    <p className="slate-device">Drag along the rail and let go on the frame where it breaks. Arrow keys move 0.1 s, Shift 1 s.</p>
+                  </div>
+                </div>
+                <div className="slate-tc-wrap">
+                  <span className="slate-tc-label">{markLocked ? "Marked at" : scrubbing ? "Let go to mark" : "Not marked yet"}</span>
+                  <span className={`tc is-locked ${markLocked ? "is-fail" : scrubbing ? "" : "is-idle"}`} aria-live="polite">
+                    {timecode(failAt)}
+                  </span>
+                </div>
+                <Rail
+                  duration={maxT}
+                  pin={markLocked ? { atSec: failAt, tone: "fail" } : null}
+                  pinKey={pinKey}
+                  t={failAt}
+                  scrubbing={scrubbing}
+                  onSeek={scrubTo}
+                  onRelease={releaseMark}
+                  label="Failure timestamp"
+                  valueText={`${timecode(failAt)}${markLocked ? ", marked" : ""}`}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="flex items-center gap-2 text-[14px] text-ink-2">
+                    Exact second
+                    <input
+                      type="number"
+                      min={0}
+                      max={maxT}
+                      step={0.1}
+                      value={failAt}
+                      onChange={(e) => {
+                        setFailAt(Math.min(maxT, Math.max(0, Number(e.target.value) || 0)));
+                        setMarkLocked(true);
+                      }}
+                      className="field field-mono min-h-11! w-28 text-right tabular-nums"
+                      aria-label="Failure timestamp in seconds"
+                    />
+                  </label>
+                  {!clip && <span className="text-[13px] text-ink-2">Add the recording to scrub through it.</span>}
+                </div>
+              </div>
+              <label className="grid gap-2">
+                <span className="label">What broke?</span>
+                <input className="field" value={failLabel} maxLength={120} onChange={(e) => setFailLabel(e.target.value)} placeholder="e.g. The pay button is hidden by the keyboard" />
+              </label>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="card">
+        <CardHead title={<><span className="mr-2 text-ink-3">4</span>Payout</>} />
+        <div className="card-body gap-5!">
+          <div role="radiogroup" aria-label="Payout currency" className="radios">
+            <button type="button" role="radio" aria-checked={token === "USDT"} className="radio" onClick={() => pickToken("USDT")}>
+              <span className="mark" aria-hidden />
+              <span>
+                US dollar <span className="text-ink-2">(USD₮)</span>
+                <span className="block text-[13px] text-ink-2">{isPreview ? "Practice job: nothing is paid." : "No conversion. Sent when the buyer accepts your run."}</span>
+              </span>
+              <span className="amount text-[14px]">{isPreview ? "Not paid" : formatToken(bounty.rewardUsdt)}</span>
+            </button>
+            <div className="grid">
+              <button type="button" role="radio" aria-checked={token !== "USDT"} className="radio" onClick={() => token === "USDT" && pickToken(localTokens[0])}>
+                <span className="mark" aria-hidden />
+                <span>
+                  Local currency
+                  <span className="block text-[13px] text-ink-2">Converted from USD₮ through Textile FX at payout time.</span>
+                </span>
+                <span aria-hidden />
+              </button>
+              {token !== "USDT" && (
+                <div className="grid gap-3 px-4 pb-4 pl-[46px]">
+                  <label className="grid gap-1.5">
+                    <span className="label">Currency</span>
+                    <select className="field" value={token} onChange={(e) => pickToken(e.target.value as TokenSymbol)}>
+                      {localTokens.map((t) => (
+                        <option key={t} value={t}>
+                          {FIAT_NAME[TOKENS[t].fiat] ?? TOKENS[t].fiat} · {TOKENS[t].displaySymbol}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="text-[14px]" aria-live="polite">
+                    {qs === "loading" ? <span className="text-ink-2">Getting an indicative quote…</span> : qs && qs.ok ? <QuoteView q={qs} /> : qs ? <ApiNotice error={qs} /> : null}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+          <label className="grid gap-2">
+            <span className="label">Payout address{isPreview ? " (optional in practice)" : ""}</span>
+            <input
+              className="field field-mono"
+              value={payoutAddress}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                setPayoutAddress(v);
+                // A valid address lets the quote carry a real Ripio ramp link for LatAm corridors.
+                if (isAddress(v) && token !== "USDT" && isRipioToken(token)) void pickToken(token, v);
+              }}
+              placeholder="0x…"
+              spellCheck={false}
+              autoComplete="off"
+              aria-invalid={payoutAddress.length > 0 && !addressOk}
+            />
+          </label>
+        </div>
+      </section>
+
+      {deviceProblem && (
+        <div role="alert" className="notice is-warn">
+          <Smartphone aria-hidden />
+          <p>{deviceProblem}</p>
+        </div>
+      )}
+      {device && !isPreview && !deviceProblem && <p className="text-[13px] text-ink-2">Recording from {device.label}.</p>}
+      {slip?.kind === "error" && <ApiNotice error={slip.error} />}
+      {slip?.kind === "done" && (
+        <div role="status" className="card swap">
+          <CardHead title="Recording submitted" level={3} chip={<Chip kind="verified">Self-verified</Chip>} />
+          <dl className="rows card-body">
+            {[
+              ["Submission", slip.submissionId],
+              ["Verdict", slip.verdict],
+              ["Tester", slip.agentId ? `Self Agent ID #${slip.agentId}` : "Not recorded"],
+              ["Payout", `${slip.payoutLine}, sent automatically when the buyer accepts your run. Not paid yet.`],
+            ].map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd className="val">{v}</dd>
+                <span aria-hidden />
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+      {slip?.kind === "preview" && (
+        <div role="status" className="card swap">
+          <CardHead title="Practice receipt · nothing is paid" level={3} chip={<SampleChip text={PRACTICE_LABEL} />} />
+          <dl className="rows card-body">
+            {slip.lines.map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd className="val">{k === "Mainnet tx" ? <Chip kind="missing">{v}</Chip> : v}</dd>
+                <span aria-hidden />
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      <div className="submitbar">
+        <button type="button" onClick={submit} disabled={!canSubmit || Boolean(busy)} className="btn wide">
+          {busy ? "Submitting…" : isPreview ? "Submit practice run (not paid)" : "Submit recording"}
+        </button>
+        <p className={`text-center text-[13px] ${canSubmit && !busy ? "text-ink-2" : "text-ink"}`} aria-live="polite">
+          {reason}
+        </p>
+      </div>
     </div>
   );
 }
 
-function JobCard({ b, active, onClick, practice }: { b: BenchCase; active: boolean; onClick: () => void; practice: boolean }) {
+/** One job in the list: title, target phone, reward (or "Practice · not paid"). */
+function JobRow({ b, active, onClick, practice }: { b: BenchCase; active: boolean; onClick: () => void; practice: boolean }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={active}
-      onClick={onClick}
-      className={`grid w-full gap-2 rounded-xl border p-4 text-left transition-colors ${active ? "border-line-2 bg-bg shadow-[inset_3px_0_0_var(--accent)]" : "border-line hover:bg-bg-2"}`}
-    >
-      <span className="flex items-start justify-between gap-3">
-        <span className="min-w-0 leading-snug font-medium">
-          {practice && <span className="label mr-2 text-warn!">{PRACTICE_LABEL}</span>}
-          {!practice && b.retestCaseId && <span className="label mr-2 text-accent-ink!">Retest</span>}
-          {practice ? b.title.replace(/^Sample:\s*/, "") : b.title}
+    <button type="button" role="radio" aria-checked={active} onClick={onClick} className="radio items-start!">
+      <span className="mark mt-1" aria-hidden />
+      <span className="min-w-0">
+        <span className="block leading-snug font-medium">{practice ? b.title.replace(/^Sample:\s*/, "") : b.title}</span>
+        <span className="block text-[13px] text-ink-2">
+          {!practice && b.retestCaseId ? "Retest · " : ""}
+          {targetLine(b.device)}
         </span>
-        {practice ? (
-          <span className="shrink-0 text-[14px] text-ink-3">Not paid</span>
-        ) : (
-          <span className="score shrink-0 text-[20px]!">{formatToken(b.rewardUsdt)}</span>
-        )}
       </span>
-      <span className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
-        Target: {platformLabel(b.device.platform)} · {viewportLabel(b.device.viewport)} · {networkLabel(b.device.network)}
-        <SourceBadge source={b.source} fundedOnchain={b.fundedOnchain} previewText={practice ? "PRACTICE · NOT PAID" : undefined} />
-      </span>
+      <span className={`amount text-[14px] ${practice ? "text-ink-2" : ""}`}>{practice ? "Not paid" : formatToken(b.rewardUsdt)}</span>
     </button>
+  );
+}
+
+/** The selected job as a slate: what to run, on which phone, for how much. */
+function JobSlate({ b, practice }: { b: BenchCase; practice: boolean }) {
+  return (
+    <section className="slate" aria-label="Selected job">
+      <header className="slate-head">
+        <div className="min-w-0">
+          <h3 className="slate-run">{practice ? "Practice job" : b.retestCaseId ? "Retest" : "Run #01"}</h3>
+          <p className="slate-device">{targetLine(b.device)}</p>
+        </div>
+        {practice ? <SampleChip text={PRACTICE_LABEL} /> : b.fundedOnchain ? <Chip kind="verified">Paid on Celo</Chip> : <Chip kind="missing">Unfunded · no mainnet tx</Chip>}
+      </header>
+      <div className="slate-tc-wrap">
+        <span className="slate-tc-label">{practice ? "Reward" : "Your reward"}</span>
+        <span className={`tc ${practice ? "is-idle is-text" : ""}`}>{practice ? PRACTICE_LABEL : formatToken(b.rewardUsdt)}</span>
+      </div>
+      <p className="well text-[15px] leading-snug text-ink">
+        <span className="label mr-2">Task</span>
+        {b.task}
+      </p>
+      {!practice && <p className="slate-verdict">Paid from PocketLab&apos;s Altana wallet when the buyer accepts your run.</p>}
+    </section>
   );
 }
 
@@ -539,78 +599,71 @@ export function TesterDesk() {
   return (
     <div className="wrap pb-16">
       <PageHead
-        no="03"
-        kicker="Tester desk · mobile"
-        title="Record the run."
-        muted="Get paid in your currency."
-        sub="Pick a paid test, run the task on your phone while it records the screen, and mark where it broke. One first-attempt reward per person."
+        title="Record one run on your phone"
+        sub="Pick a paid test, run the task while your phone records the screen, and mark the second it breaks. One first-attempt reward per person."
       />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="grid min-w-0 content-start gap-6">
-          <Step
-            n="1"
-            title="Paid tests"
-            aside={<span className="label">{view.state === "loading" ? "loading…" : view.state === "error" ? "error" : `${view.jobs.length} open`}</span>}
-          >
-            {view.state === "loading" ? (
-              <p className="text-[15px] text-ink-2">Loading the open tests…</p>
-            ) : view.state === "error" ? (
-              <div role="alert" className="grid justify-items-start gap-3 rounded-xl border border-fail/40 bg-fail-tint p-4 text-[14px]">
-                <p>
-                  Could not load the tests: <span className="break-words">{error}</span>
-                </p>
-                <button type="button" className="btn btn-sm" onClick={refresh}>
-                  Retry
-                </button>
-              </div>
-            ) : view.state === "jobs" ? (
-              <ul role="radiogroup" aria-label="Paid tests" className="grid gap-3">
-                {view.jobs.map((b) => (
-                  <li key={b.id}>
-                    <JobCard b={b} active={b.id === bounty?.id} practice={false} onClick={() => switchTo({ id: b.id, practice: false })} />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="grid gap-3">
-                <p className="text-[15px] font-medium">No paid tests available right now</p>
-                <p className="text-[14px] text-ink-2">New paid tests appear here as soon as a buyer orders one. You can rehearse the flow on a sample job meanwhile; nothing is paid for it.</p>
-                {view.isPractice && bounty ? (
-                  <>
-                    <ul role="radiogroup" aria-label="Practice job" className="grid gap-3">
-                      <li>
-                        <JobCard b={bounty} active practice onClick={() => {}} />
-                      </li>
-                    </ul>
+          <section className="card">
+            <CardHead
+              title={<><span className="mr-2 text-ink-3">1</span>Pick a test</>}
+              chip={<span className="text-[13px] text-ink-2">{view.state === "loading" ? "Loading…" : view.state === "error" ? "Could not load" : `${view.jobs.length} open`}</span>}
+            />
+            <div className="card-body">
+              {view.state === "loading" ? (
+                <p className="text-ink-2">Loading the open tests…</p>
+              ) : view.state === "error" ? (
+                <div role="alert" className="notice is-fail">
+                  <TriangleAlert aria-hidden />
+                  <div className="grid justify-items-start gap-2">
+                    <p>
+                      Could not load the tests: <span className="break-words">{error}</span>
+                    </p>
+                    <button type="button" className="btn ghost btn-sm" onClick={refresh}>
+                      Retry
+                    </button>
+                  </div>
+                </div>
+              ) : view.state === "jobs" ? (
+                <div role="radiogroup" aria-label="Paid tests" className="radios">
+                  {view.jobs.map((b) => (
+                    <JobRow key={b.id} b={b} active={b.id === bounty?.id} practice={false} onClick={() => switchTo({ id: b.id, practice: false })} />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  <p className="font-medium">No paid tests available right now</p>
+                  <p className="text-[14px] text-ink-2">New paid tests appear here as soon as a buyer orders one. You can rehearse the flow on a sample job meanwhile; nothing is paid for it.</p>
+                  {view.isPractice && bounty ? (
                     <button type="button" className="btn ghost btn-sm justify-self-start" onClick={() => switchTo({ id: null, practice: false })}>
                       Stop practice
                     </button>
-                  </>
-                ) : (
-                  <button type="button" className="btn btn-sm justify-self-start" onClick={() => switchTo({ id: null, practice: true })}>
-                    Practice with a sample job (not paid)
-                  </button>
-                )}
-              </div>
-            )}
-            {bounty && (
-              <p className="mt-4 rounded-xl bg-bg-2 p-4 text-[15px] leading-snug">
-                <span className="label mr-2">Task</span>
-                {bounty.task}
-              </p>
-            )}
-          </Step>
+                  ) : (
+                    <button type="button" className="btn ghost btn-sm justify-self-start" onClick={() => switchTo({ id: null, practice: true })}>
+                      Practice with a sample job (not paid)
+                    </button>
+                  )}
+                </div>
+              )}
+              {bounty && <JobSlate b={bounty} practice={view.isPractice} />}
+            </div>
+          </section>
 
-          <Step n="2" title="Self Agent ID" aside={identity.verified ? <Status tone="ok">Verified</Status> : undefined}>
-            <SelfIdentity payoutAddress={payoutAddress} onPayoutAddress={setPayoutAddress} onChange={setIdentity} />
-            <p className="mt-3 text-[14px] text-ink-2">One first-attempt reward per person: a second agent of the same person shares the same slot.</p>
-          </Step>
+          <section className="card">
+            <CardHead title={<><span className="mr-2 text-ink-3">2</span>Your Self tester ID</>} chip={identity.verified ? <Chip kind="verified">Verified</Chip> : undefined} />
+            <div className="card-body">
+              <SelfIdentity payoutAddress={payoutAddress} onPayoutAddress={setPayoutAddress} onChange={setIdentity} />
+              <p className="text-[14px] text-ink-2">One first-attempt reward per person: a second agent of the same person shares the same slot.</p>
+            </div>
+          </section>
 
-          <div className="panel-art hidden lg:block">
-            <Illo label="Isometric: a phone records its screen and uploads, and a coin appears on the payout tray.">
-              <TesterIllo />
-            </Illo>
+          <div className="how hidden lg:block">
+            <div className="art">
+              <Illo label="Isometric: a phone records its screen and uploads, and a coin appears on the payout tray." captions={["Screen recording", "Payout in USD₮ or local currency"]}>
+                <TesterIllo />
+              </Illo>
+            </div>
           </div>
         </div>
 
@@ -627,11 +680,12 @@ export function TesterDesk() {
           />
         ) : (
           <div className="grid min-w-0 content-start gap-6">
-            <Step n="3" title="Screen recording">
-              <p className="text-[15px] text-ink-2">
+            <section className="card">
+              <CardHead title={<><span className="mr-2 text-ink-3">3</span>Recording</>} />
+              <p className="card-body text-ink-2">
                 {view.state === "loading" ? "Loading the open tests…" : view.state === "error" ? "The tests could not be loaded. Retry above." : "Pick a paid test, or start a practice job, to record a run."}
               </p>
-            </Step>
+            </section>
           </div>
         )}
       </div>

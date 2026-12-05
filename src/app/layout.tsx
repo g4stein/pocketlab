@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Archivo, Geist, Geist_Mono } from "next/font/google";
 
 import { Footer } from "@/components/shell/Footer";
 import { HideOnLab } from "@/components/shell/HideOnLab";
@@ -22,10 +22,18 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+/** Display face. Variable with the `wdth` axis (62–125), so headings can set font-stretch: 78%. */
+const archivo = Archivo({
+  variable: "--font-archivo",
+  subsets: ["latin"],
+  axes: ["wdth"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: { default: "PocketLab · Before you ship, your agent hires a real phone", template: "%s · PocketLab" },
+  title: { default: "PocketLab · A real person tests your release on a real phone", template: "%s · PocketLab" },
   description:
-    "Paid mobile QA on Celo: a developer agent commissions a real-phone test over x402, a Self-verified human records it, and the fix is retested side by side.",
+    "Paid mobile QA on Celo: you or your agent pay a few cents over x402, a Self-verified person runs one task on a real phone and marks the second it breaks, and the fix is retested by the same person.",
 };
 
 export const viewport: Viewport = {
@@ -41,7 +49,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // data-theme is written by the boot script before paint; React never renders it.
-    <html lang="en" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${geist.variable} ${geistMono.variable} ${archivo.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>

@@ -1,92 +1,16 @@
 "use client";
 
-import { Wallet } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Address } from "viem";
 
-import { ApiNotice, CardHead, Status, TxRef } from "@/components/ui";
-import type { ApiError, BenchCase } from "@/lib/bench-model";
-import { X402_ASSETS } from "@/lib/celo-config";
-import { formatUnits, timecode, truncateMiddle } from "@/lib/format";
-import { buyerHeaders, paidError, payX402, stablecoinBalances, type useInjectedWallet } from "@/lib/client/wallet";
-
-type WalletApi = ReturnType<typeof useInjectedWallet>;
+import { runName, Slate } from "@/components/bench/Slate";
+import { ApiNotice, CardHead, Chip, CopyButton, Hash, TxRef } from "@/components/ui";
+import type { ApiError, BenchCase, BenchRun } from "@/lib/bench-model";
+import { formatToken, formatUnits, timecode, truncateMiddle, txUrl } from "@/lib/format";
+import { buyerHeaders, paidError, payX402 } from "@/lib/client/wallet";
 
 const asError = (e: unknown): ApiError => ({ ok: false, code: "INTERNAL", message: e instanceof Error ? e.message : String(e) });
 const bodyError = (status: number, body: unknown): ApiError => paidError(status, body) as ApiError;
-
-/** Wallet connection, Celo network check and the stablecoin the buyer pays with. */
-export function WalletCard({ wallet, asset, onAsset, priceAtomic }: { wallet: WalletApi; asset: string; onAsset: (s: string) => void; priceAtomic: string }) {
-  const { state, error, connect, switchToCelo, onCelo } = wallet;
-  const [balances, setBalances] = useState<Record<string, bigint> | null>(null);
-  const address = state.status === "connected" ? state.address : null;
-
-  useEffect(() => {
-    if (!address || !onCelo) return;
-    let alive = true;
-    stablecoinBalances(address).then((b) => {
-      if (!alive) return;
-      setBalances(b);
-      const enough = X402_ASSETS.find((a) => (b[a.symbol] ?? BigInt(0)) >= BigInt(priceAtomic));
-      if (enough) onAsset(enough.symbol);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [address, onCelo, priceAtomic, onAsset]);
-
-  return (
-    <section className="card min-w-0">
-      <CardHead no="W" title="Buyer wallet" aside={<Status tone={onCelo ? "ok" : state.status === "connected" ? "warn" : "idle"}>{onCelo ? "Celo 42220" : state.status === "connected" ? "Wrong network" : "Not connected"}</Status>} />
-      <div className="grid gap-3 p-5 sm:p-6">
-        {state.status === "unavailable" && (
-          <p className="text-[14px] text-ink-2">No browser wallet found. Open this page in MetaMask, Trust Wallet or Valora (their built-in browser), or install a wallet extension. Agents can pay with x402 directly: see the command below the form.</p>
-        )}
-        {(state.status === "disconnected" || state.status === "connecting") && (
-          <button type="button" className="btn w-full" onClick={connect} disabled={state.status === "connecting"}>
-            <Wallet className="ic" aria-hidden strokeWidth={1.5} />
-            {state.status === "connecting" ? "Connecting…" : "Connect wallet"}
-          </button>
-        )}
-        {state.status === "connected" && (
-          <>
-            <div className="font-mono text-[13px]" title={state.address}>
-              {truncateMiddle(state.address, 6, 4)}
-            </div>
-            {!onCelo && (
-              <button type="button" className="btn w-full" onClick={switchToCelo}>
-                Switch to Celo mainnet
-              </button>
-            )}
-            {onCelo && (
-              <div role="radiogroup" aria-label="Pay with" className="grid gap-2">
-                {X402_ASSETS.map((a) => {
-                  const bal = balances?.[a.symbol];
-                  const short = bal !== undefined && bal < BigInt(priceAtomic);
-                  return (
-                    <button
-                      key={a.symbol}
-                      type="button"
-                      role="radio"
-                      aria-checked={asset === a.symbol}
-                      onClick={() => onAsset(a.symbol)}
-                      className={`flex items-center justify-between rounded-xl border px-4 py-2 text-left text-[14px] ${asset === a.symbol ? "border-accent bg-bg-2" : "border-line"}`}
-                    >
-                      <span>{a.displaySymbol}</span>
-                      <span className={`font-mono text-[13px] ${short ? "text-fail" : "text-ink-2"}`}>{bal === undefined ? "…" : `${formatUnits(bal, 6)} held`}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <p className="text-[13px] text-ink-2">Your wallet only signs a payment authorization. The Celo x402 facilitator settles it and pays the gas, so you need no CELO.</p>
-          </>
-        )}
-        {error && <ApiNotice error={{ ok: false, code: "INTERNAL", message: error }} />}
-      </div>
-    </section>
-  );
-}
 
 interface Report {
   orderId: string;
@@ -218,45 +142,63 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
     setBusy(null);
   }
 
+  // The buyer's own slate after unlock: built from the unlocked report, never from guesses.
+  const reportRun: BenchRun | null =
+    report && run
+      ? {
+          ...run,
+          verdict: report.verdict,
+          durationSec: report.recording.durationSec,
+          failure: report.failure ? { atSec: report.failure.atSec, label: report.failure.label } : null,
+          locked: false,
+          device: { ...run.device, model: report.recording.device.model ?? run.device.model },
+        }
+      : null;
+  const reportRole = report ? (report.verdict === "pass" ? "Passed" : `${report.verdict === "blocked" ? "Blocked" : "Failed"}${report.failure ? ` @ ${report.failure.timecode}` : ""}`) : "";
+  const retestOrdered = Boolean(c.after || c.retestCaseId);
+  const reward = formatToken(c.rewardUsdt);
+
+  const head = closed ? (
+    paidReceipt?.txHash || payout?.payoutTxHash ? <Chip kind="verified">Tester paid on Celo</Chip> : <Chip kind="pending">Accepted · payout pending</Chip>
+  ) : submitted ? (
+    <Chip kind="pending">Run ready to review</Chip>
+  ) : (
+    <Chip kind="pending">Waiting for a tester</Chip>
+  );
+
   return (
-    <li className="grid gap-3 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <li className="grid min-w-0 gap-3">
+      <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate font-medium">{c.title}</div>
-          <div className="text-[13px] text-ink-3">
-            {c.id} · {c.status}
-            {run?.verdict ? ` · ${run.label} ${run.verdict}` : " · waiting for a tester"}
-          </div>
+          <p className="truncate font-medium" title={c.title}>
+            {c.title}
+          </p>
+          <p className="text-[13px] text-ink-2">
+            <span className="font-mono" title={c.id}>
+              {truncateMiddle(c.id, 10, 4)}
+            </span>
+            {run?.verdict ? ` · ${runName(run.label)} ${run.verdict}` : " · no run yet"}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {submitted && !report && (
-            <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={unlock}>
-              {busy === "unlock"
-                ? "Unlocking…"
-                : unlockedOnchain || closed
-                  ? "View report · free"
-                  : `Unlock report · ${formatUnits(unlockPriceAtomic, 6)}`}
-            </button>
-          )}
-          {report && !payout && !closed && (
-            <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={accept}>
-              {busy === "accept" ? "Paying tester…" : "Accept & pay tester"}
-            </button>
-          )}
-          {c.before && !c.after && (c.status === "accepted" || c.status === "paid") && (
-            <button type="button" className="btn ghost btn-sm" disabled={Boolean(busy)} onClick={retest}>
-              {busy === "retest" ? "Ordering…" : `Order retest · ${formatUnits(orderPriceAtomic, 6)}`}
-            </button>
-          )}
-        </div>
+        {head}
       </div>
 
+      {submitted && !report && (
+        <div className="grid gap-2">
+          <button type="button" className="btn wide" disabled={Boolean(busy)} onClick={unlock}>
+            {busy === "unlock"
+              ? "Unlocking…"
+              : unlockedOnchain || closed
+                ? "View the recording · free"
+                : `Unlock the recording · ${formatUnits(unlockPriceAtomic, 6)}`}
+          </button>
+          {!(unlockedOnchain || closed) && <p className="text-[13px] text-ink-2">Paid from your connected wallet over x402. You get the recording and the tester&apos;s failure report.</p>}
+        </div>
+      )}
+
       {report && (
-        <div className="src-card swap max-w-none! grid gap-2">
-          <span className="src-path">
-            {report.verdict.toUpperCase()}
-            {report.failure ? ` @ ${report.failure.timecode} · ${report.failure.label}` : ""}
-          </span>
+        <div className="grid min-w-0 gap-3">
+          {reportRun && <Slate run={reportRun} name={runName(run?.label)} story={{ role: reportRole, short: reportRole, tone: report.verdict === "pass" ? "pass" : "fail" }} isSample={false} showLockNote={false} />}
           {report.recording.clipUrl ? (
             <video
               src={report.recording.clipUrl}
@@ -283,36 +225,83 @@ function OrderRow({ c, address, unlockPriceAtomic, orderPriceAtomic, asset, onCh
         </div>
       )}
 
-      {payout && (
-        <div className="src-card swap max-w-none! grid gap-1 text-[13px]">
-          <span className="src-path">Tester payout · {payout.status}</span>
-          <span>
-            {formatUnits(payout.amountUsdt, 6)} USD₮ → {payout.tokenLabel}
-          </span>
-          {payout.swapTxHash && (
-            <span>
-              Textile swap <TxRef hash={payout.swapTxHash} compact />
-            </span>
-          )}
-          {payout.payoutTxHash && (
-            <span>
-              Transfer <TxRef hash={payout.payoutTxHash} compact />
-            </span>
-          )}
-          {payout.error && <span className="text-fail">{payout.error.message}</span>}
+      {report && !payout && !closed && (
+        <div className="grid gap-2">
+          <p className="text-[14px] text-ink-2">
+            Accepting pays the tester <span className="amount text-ink">{reward}</span> from PocketLab&apos;s Altana wallet. It can&apos;t be undone.
+          </p>
+          <button type="button" className="btn wide" disabled={Boolean(busy)} onClick={accept}>
+            {busy === "accept" ? "Paying the tester…" : `Accept and pay the tester ${reward}`}
+          </button>
         </div>
       )}
 
+      {payout && (
+        <dl className="rows well">
+          <div>
+            <dt>Tester payout</dt>
+            <dd className="val">
+              {payout.status} · <span className="amount">{formatUnits(payout.amountUsdt, 6)} USD₮</span> to {payout.tokenLabel}
+            </dd>
+            <span aria-hidden />
+          </div>
+          {payout.swapTxHash && (
+            <div>
+              <dt>Textile swap</dt>
+              <dd className="val">
+                <TxRef hash={payout.swapTxHash} />
+              </dd>
+              <CopyButton value={payout.swapTxHash} />
+            </div>
+          )}
+          {payout.payoutTxHash && (
+            <div>
+              <dt>Transfer</dt>
+              <dd className="val">
+                <TxRef hash={payout.payoutTxHash} />
+              </dd>
+              <CopyButton value={payout.payoutTxHash} />
+            </div>
+          )}
+          {payout.error && (
+            <div>
+              <dt>Error</dt>
+              <dd className="val text-fail">{payout.error.message}</dd>
+              <span aria-hidden />
+            </div>
+          )}
+        </dl>
+      )}
+
       {!payout && paidReceipt?.txHash && (
-        <span className="text-[13px] text-ink-2">
-          Tester paid{paidReceipt.amount ? ` ${formatUnits(paidReceipt.amount, 6)} ${paidReceipt.token === "USDT" || !paidReceipt.token ? "USD₮" : paidReceipt.token}` : ""} <TxRef hash={paidReceipt.txHash} compact />
-        </span>
+        <p className="flex min-w-0 flex-wrap items-center gap-2 text-[13px] text-ink-2">
+          Tester paid{paidReceipt.amount ? <span className="amount text-ink">{` ${formatUnits(paidReceipt.amount, 6)} ${paidReceipt.token === "USDT" || !paidReceipt.token ? "USD₮" : paidReceipt.token}`}</span> : ""}
+          <Hash value={paidReceipt.txHash} href={txUrl(paidReceipt.txHash)} />
+          <CopyButton value={paidReceipt.txHash} />
+        </p>
+      )}
+
+      {c.before && (
+        <p className="text-[13px] text-ink-2">
+          {retestOrdered
+            ? "Retest ordered from the same person."
+            : closed
+              ? `Retest available: the same person runs it again for ${formatUnits(orderPriceAtomic, 6)}.`
+              : "A retest becomes available after you accept this run."}
+        </p>
+      )}
+      {c.before && !c.after && closed && (
+        <button type="button" className="btn ghost btn-sm justify-self-start" disabled={Boolean(busy)} onClick={retest}>
+          {busy === "retest" ? "Ordering…" : `Order a retest · ${formatUnits(orderPriceAtomic, 6)}`}
+        </button>
       )}
 
       {lastTx && (
-        <span className="text-[13px] text-ink-2">
-          Paid <TxRef hash={lastTx} compact />
-        </span>
+        <p className="flex min-w-0 flex-wrap items-center gap-2 text-[13px] text-ink-2">
+          <Chip kind="verified">Paid on Celo</Chip>
+          <Hash value={lastTx} href={txUrl(lastTx)} />
+          <CopyButton value={lastTx} />
+        </p>
       )}
       {error && <ApiNotice error={error} />}
     </li>
@@ -328,11 +317,13 @@ export function MyOrders({ cases, address, unlockPriceAtomic, orderPriceAtomic, 
   const mine = cases.filter((c) => c.requesterAgentAddress?.toLowerCase() === address.toLowerCase());
   return (
     <section className="card min-w-0">
-      <CardHead no="M" title="My orders" aside={<Status tone="idle">{mine.length}</Status>} />
+      <CardHead title={`My orders · ${mine.length}`} />
       {mine.length === 0 ? (
-        <p className="p-5 text-[14px] text-ink-3 sm:p-6">Orders paid from {truncateMiddle(address, 6, 4)} show up here.</p>
+        <p className="card-body text-[14px] text-ink-2">
+          Orders paid from <Hash value={address} /> show up here.
+        </p>
       ) : (
-        <ul className="grid grid-cols-[minmax(0,1fr)] divide-y divide-line">
+        <ul className="list card-body">
           {mine.map((c) => (
             <OrderRow key={`${c.id}:${(c.after ?? c.before)?.id ?? "none"}`} c={c} address={address} unlockPriceAtomic={unlockPriceAtomic} orderPriceAtomic={orderPriceAtomic} asset={asset} onChanged={onChanged} />
           ))}

@@ -5,6 +5,7 @@ import type { AltanaProofPublic, AltanaSessionPublic, SystemStatus } from "@/lib
 import { CELO_ATTRIBUTION_TAG, CELO_CHAIN_ID, CONTRACTS, TOKENS, X402_ASSETS } from "@/lib/celo-config";
 import { isAddress } from "@/lib/format";
 import { toReceiptLine } from "@/lib/server/bench";
+import { clipStorageMode } from "@/lib/server/clip-storage";
 import { readSybilLimit } from "@/lib/server/self-config";
 import { publicX402Settings } from "@/lib/server/x402-env";
 import { spentInPeriod } from "@/lib/server/spend";
@@ -91,6 +92,15 @@ function toAltanaPublic(s: AltanaSessionState, db: Database, nowMs: number): Alt
   };
 }
 
+function publicClipStorage(): SystemStatus["clipStorage"] {
+  try {
+    const m = clipStorageMode();
+    return m === "blob-private" ? "private" : m === "blob" ? "unlisted" : "local";
+  } catch {
+    return "misconfigured";
+  }
+}
+
 function x402Status(): SystemStatus["x402"] {
   const assets = X402_ASSETS.map((a) => a.displaySymbol);
   try {
@@ -129,6 +139,7 @@ export function buildSystemStatus(db: Database, nowMs: number): SystemStatus {
     // The gate always verifies against the mainnet registry.
     selfNetwork: "mainnet",
     orderMode: unpaidCasesAllowed() ? "unpaid-dev" : "x402-required",
+    clipStorage: publicClipStorage(),
     x402: x402Status(),
     altana: session ? toAltanaPublic(session, db, nowMs) : null,
     counts: {

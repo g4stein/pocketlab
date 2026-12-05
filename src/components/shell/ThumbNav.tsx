@@ -5,10 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const ITEMS = [
-  { href: "/", label: "Bench", Icon: Home },
+  { href: "/", label: "Home", Icon: Home },
   { href: "/order", label: "Order", Icon: Zap },
   { href: "/tester", label: "Tester", Icon: Smartphone },
-  { href: "/verify", label: "Verify", Icon: BadgeCheck },
+  { href: "/verify", label: "Evidence", Icon: BadgeCheck },
 ];
 
 /** Bottom thumb nav for sub-pages on phones (shown under 640px by CSS). */
@@ -30,8 +30,10 @@ export function ThumbNav() {
 /** Adds bottom room for the thumb nav on sub-pages. */
 export function MainFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  // /lab/* keeps the type it was built with: the site scale never reaches the fixture.
+  const cls = pathname.startsWith("/lab/") ? "is-lab" : pathname === "/" ? "" : "has-thumb-nav";
   return (
-    <main id="main" className={pathname === "/" || pathname.startsWith("/lab/") ? "" : "has-thumb-nav"}>
+    <main id="main" className={cls}>
       {children}
     </main>
   );

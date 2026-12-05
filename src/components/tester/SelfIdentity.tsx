@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 
-import { CopyButton, Status } from "@/components/ui";
+import { Chip, CopyButton } from "@/components/ui";
 import { detectDevice } from "@/lib/client/device";
 import { isAddress, truncateMiddle } from "@/lib/format";
 import { buildRegistrationApp, createAgent, fetchAgentStatus, forgetAgent, importAgent, loadAgent, registrationLink, saveAgent, type StoredAgent } from "@/lib/client/self-tester";
@@ -162,8 +162,8 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
 
   return (
     <div className="grid gap-3">
-      <div className="grid gap-3 rounded-xl border border-line bg-bg p-4">
-        <Status tone={verified ? "ok" : "warn"}>{verified ? `Verified · Self Agent ID #${agentId}` : agentId ? "Registered · proof not fresh" : "Waiting for your Self scan"}</Status>
+      <div className="well grid gap-3">
+        <span>{verified ? <Chip kind="verified" standalone>Verified · Self Agent ID #{agentId}</Chip> : agentId ? <Chip kind="pending" standalone>Registered · proof not fresh</Chip> : <Chip kind="pending" standalone>Waiting for your Self scan</Chip>}</span>
         <dl className="grid grid-cols-2 gap-3">
           <div className="min-w-0">
             <dt className="label">Tester agent</dt>
@@ -173,7 +173,7 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
           </div>
           <div className="min-w-0">
             <dt className="label">Linked wallet</dt>
-            <dd className="mt-1 truncate font-mono text-[14px]">{agent.humanAddress ? truncateMiddle(agent.humanAddress, 6, 4) : "—"}</dd>
+            <dd className="mt-1 truncate font-mono text-[14px]" title={agent.humanAddress ?? undefined}>{agent.humanAddress ? truncateMiddle(agent.humanAddress, 6, 4) : "Not linked"}</dd>
           </div>
         </dl>
       </div>
@@ -202,7 +202,7 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
       )}
 
       {!verified && agent.humanAddress && (
-        <div className="grid min-w-0 gap-3 rounded-xl border border-line p-4">
+        <div className="well grid min-w-0 gap-3">
           <ol className="grid list-decimal gap-1 pl-5 text-[14px] text-ink-2">
             <li>
               Install <strong className="font-medium">Self</strong> (App Store / Google Play) and add your passport or Aadhaar.

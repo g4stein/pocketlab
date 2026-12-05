@@ -10,24 +10,26 @@ export function Footer() {
       <div className="wrap foot-grid">
         <div className="foot-brand">
           <Link className="brand" href="/">
-            <RegistrationMark size={20} className="text-accent" />
+            <RegistrationMark size={20} className="text-ink" />
             PocketLab
           </Link>
-          <p>Real phones, real people, paid per task on Celo.</p>
+          <p>A real person tests your release on a real phone. Paid per task on Celo.</p>
         </div>
         <nav className="foot-cols" aria-label="Footer">
           <div>
-            <h4>Bench</h4>
-            <Link href="/#bench">Diff bench</Link>
-            <Link href="/#ledger">Settlement ledger</Link>
-            <Link href="/#gate">Sybil gate</Link>
-            <Link href="/#guardrails">Guardrails</Link>
+            <h4>Product</h4>
+            <Link href="/#how">How it works</Link>
+            <Link href="/#bench">Bench</Link>
+            <Link href="/#price">Prices</Link>
+            <Link href="/verify#ledger">Public ledger</Link>
           </div>
           <div>
-            <h4>Roles</h4>
+            <h4>Use it</h4>
             <Link href="/order">Order a test</Link>
             <Link href="/tester">Tester desk</Link>
             <Link href="/verify">Evidence</Link>
+            <Link href="/verify#gate">Who tests</Link>
+            <Link href="/verify#guardrails">Payment limits</Link>
           </div>
           <div>
             <h4>Source</h4>
@@ -44,7 +46,7 @@ export function Footer() {
         </nav>
       </div>
       <div className="wrap legal">
-        <span>PocketLab · Celo mainnet 42220 · Sample data is labeled and never shown as onchain.</span>
+        <span>PocketLab · Celo mainnet 42220 · Samples are labelled and carry no transaction.</span>
         <span>Design patterns adapted from the MIT-licensed Ferrow template. Illustrations are original.</span>
       </div>
     </footer>

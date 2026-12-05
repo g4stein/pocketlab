@@ -56,7 +56,7 @@ export function useInjectedWallet() {
       const chainId = Number(await p.request({ method: "eth_chainId" }));
       setState({ status: "connected", address: getAddress(accounts[0]), chainId });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The wallet refused the connection");
+      setError(isUserRejection(err) ? "You declined the connection in your wallet. Nothing was shared." : err instanceof Error ? err.message : "The wallet refused the connection");
       setState({ status: "disconnected" });
     }
   }, []);
@@ -92,13 +92,22 @@ export function useInjectedWallet() {
       try {
         await walletClient(state.address).addChain({ chain: celo });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not switch to Celo");
+        setError(isUserRejection(err) ? "You declined the network switch in your wallet." : err instanceof Error ? err.message : "Could not switch to Celo");
       }
     }
     await read(false);
   }, [read, state]);
 
   return { state, error, connect, switchToCelo, onCelo: state.status === "connected" && state.chainId === celo.id };
+}
+
+/** True when the user declined in the wallet (EIP-1193 code 4001), anywhere in the error's cause chain. */
+export function isUserRejection(err: unknown): boolean {
+  for (let e = err, i = 0; e && typeof e === "object" && i < 6; e = (e as { cause?: unknown }).cause, i++) {
+    const x = e as { code?: unknown; name?: unknown; message?: unknown };
+    if (x.code === 4001 || x.name === "UserRejectedRequestError" || (typeof x.message === "string" && /user (rejected|denied)/i.test(x.message))) return true;
+  }
+  return false;
 }
 
 /** USD₮ / USDC / USA₮ balances of `address`, atomic (6 decimals). */
@@ -130,7 +139,16 @@ export interface PaidResult<T> {
  * in `assetSymbol`, never more than `maxAtomic`. Extra headers ride along on
  * both the unpaid and the paid request.
  */
-export async function payX402<T>(args: { url: string; body?: unknown; address: Address; assetSymbol: string; maxAtomic: string; headers?: Record<string, string> }): Promise<PaidResult<T>> {
+export async function payX402<T>(args: {
+  url: string;
+  body?: unknown;
+  address: Address;
+  assetSymbol: string;
+  maxAtomic: string;
+  headers?: Record<string, string>;
+  /** Called once the wallet has signed the authorization, before the facilitator settles (UI state only). */
+  onSigned?: () => void;
+}): Promise<PaidResult<T>> {
   const [{ x402Client }, { registerExactEvmScheme }, { wrapFetchWithPayment }, { decodePaymentResponseHeader }] = await Promise.all([
     import("@x402/core/client"),
     import("@x402/evm/exact/client"),
@@ -143,8 +161,11 @@ export async function payX402<T>(args: { url: string; body?: unknown; address: A
   const wallet = walletClient(args.address);
   const signer = {
     address: args.address,
-    signTypedData: (m: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }) =>
-      wallet.signTypedData({ account: args.address, domain: m.domain, types: m.types, primaryType: m.primaryType, message: m.message } as Parameters<typeof wallet.signTypedData>[0]),
+    signTypedData: async (m: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }) => {
+      const sig = await wallet.signTypedData({ account: args.address, domain: m.domain, types: m.types, primaryType: m.primaryType, message: m.message } as Parameters<typeof wallet.signTypedData>[0]);
+      args.onSigned?.();
+      return sig;
+    },
   };
   const client = new x402Client((_v, reqs) => {
     const pick = reqs.find((r) => r.network === CELO_CAIP2 && r.asset.toLowerCase() === asset.address.toLowerCase());
