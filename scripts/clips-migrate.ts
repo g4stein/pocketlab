@@ -5,6 +5,7 @@
  *   npm run clips:migrate                              # plan only
  *   npm run clips:migrate -- --send                    # copy, verify size + sha256, repoint submissions
  *   npm run clips:migrate -- --send --delete-public    # ...then delete each verified public blob
+ *                                                      # (also cleans up clips migrated in an earlier --send run)
  *
  * Needs in .env.local:
  *   POCKETLAB_STATE_BLOB_TOKEN  the store the live app reads (submissions are updated there)
@@ -77,9 +78,9 @@ function deps(privateToken: string | null, publicToken: string | null): Migratio
         return true;
       });
     },
-    async deletePublic(url) {
+    async deletePublic(urlOrPathname) {
       if (!publicToken) throw new Error("--delete-public needs BLOB_READ_WRITE_TOKEN in .env.local");
-      await del(url, { token: publicToken });
+      await del(urlOrPathname, { token: publicToken });
     },
   };
 }
@@ -111,7 +112,7 @@ run(async () => {
   }
   const count = (st: string) => results.filter((r) => r.status === st).length;
   console.log(
-    `\nSummary    planned ${count("planned")} · migrated ${count("migrated") + count("migrated_public_deleted")} (public deleted ${count("migrated_public_deleted")}) · failed ${count("failed")} · skipped ${count("skipped")}`,
+    `\nSummary    planned ${count("planned")} · migrated ${count("migrated") + count("migrated_public_deleted")} · public deleted ${count("migrated_public_deleted") + count("public_deleted")} · failed ${count("failed")} · skipped ${count("skipped")}`,
   );
   if (count("failed") > 0) process.exitCode = 1;
 });

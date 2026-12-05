@@ -9,6 +9,9 @@
  *   4. point the submission at the private copy (`clipStorage: "blob-private"`),
  *      only if it still references the same public URL;
  *   5. with `deletePublic` as well, delete the public blob, only after 1–4 succeeded.
+ * A clip migrated earlier without `deletePublic` keeps the same pathname in
+ * both stores, so a later `send` + `deletePublic` run re-verifies the private
+ * copy against clipSha256 and then deletes the public blob at that pathname.
  * Without `send` nothing is read, written or deleted: the plan is returned.
  *
  * All I/O is injected so the flow is tested without network.
@@ -23,7 +26,7 @@ import { CLIP_MIMES, type ClipMime } from "@/lib/video";
 
 const PUBLIC_BLOB_HOST = ".public.blob.vercel-storage.com";
 
-export type PlanAction = "migrate" | "skip";
+export type PlanAction = "migrate" | "cleanup" | "skip";
 
 export interface PlanItem {
   submissionId: string;
@@ -46,15 +49,29 @@ function isPublicBlobUrl(url: string): boolean {
   }
 }
 
+function blobPathname(url: string): string | null {
+  try {
+    return decodeURIComponent(new URL(url).pathname.slice(1)) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Every submission, with what the migration would do to it. */
-export function planClipMigration(db: Database): PlanItem[] {
+export function planClipMigration(db: Database, opts: { deletePublic?: boolean } = {}): PlanItem[] {
   return db.submissions.map((sub): PlanItem => {
     const base = { submissionId: sub.id, caseId: sub.caseId, publicUrl: sub.clipUrl, pathname: null };
-    if (isPrivateClip(sub)) return { ...base, action: "skip", note: "already private" };
+    if (isPrivateClip(sub)) {
+      const pathname = blobPathname(sub.clipUrl);
+      if (opts.deletePublic && pathname?.startsWith("clips/")) {
+        return { ...base, pathname, action: "cleanup", note: "already private: verify the private copy, then delete any public blob at the same pathname" };
+      }
+      return { ...base, action: "skip", note: "already private" };
+    }
     if (!isPublicBlobUrl(sub.clipUrl)) return { ...base, action: "skip", note: "not a public Blob clip (local upload)" };
     const c = db.cases.find((x) => x.id === sub.caseId);
     if (!c?.fundingReceiptId) return { ...base, action: "skip", note: "unfunded order (dev only)" };
-    const pathname = decodeURIComponent(new URL(sub.clipUrl).pathname.slice(1));
+    const pathname = blobPathname(sub.clipUrl)!;
     return { ...base, pathname, action: "migrate", note: "copy to the private store, verify size + sha256, repoint the submission" };
   });
 }
@@ -90,12 +107,13 @@ export interface MigrationDeps {
    * submission no longer references `expectPublicUrl` (changed meanwhile).
    */
   updateSubmission(submissionId: string, expectPublicUrl: string, patch: Pick<Submission, "clipUrl" | "clipStorage" | "clipBytes" | "clipMime">): Promise<boolean>;
-  deletePublic(url: string): Promise<void>;
+  /** Deletes a public blob by URL or pathname (deleting a missing blob is a no-op). */
+  deletePublic(urlOrPathname: string): Promise<void>;
 }
 
 export interface MigrationResult {
   submissionId: string;
-  status: "planned" | "migrated" | "migrated_public_deleted" | "failed" | "skipped";
+  status: "planned" | "migrated" | "migrated_public_deleted" | "public_deleted" | "failed" | "skipped";
   message: string;
   privateRef?: string;
 }
@@ -115,19 +133,35 @@ function checkBytes(bytes: Uint8Array, sub: Submission): string | null {
 
 export async function runClipMigration(db: Database, opts: { send: boolean; deletePublic: boolean }, deps: MigrationDeps): Promise<MigrationResult[]> {
   const out: MigrationResult[] = [];
-  for (const item of planClipMigration(db)) {
+  for (const item of planClipMigration(db, { deletePublic: opts.deletePublic })) {
     if (item.action === "skip") {
       out.push({ submissionId: item.submissionId, status: "skipped", message: item.note });
       continue;
     }
     if (!opts.send) {
-      out.push({ submissionId: item.submissionId, status: "planned", message: `${item.note}${opts.deletePublic ? ", then delete the public blob" : ""}` });
+      const then = item.action === "migrate" && opts.deletePublic ? ", then delete the public blob" : "";
+      out.push({ submissionId: item.submissionId, status: "planned", message: `${item.note}${then}` });
       continue;
     }
     const sub = db.submissions.find((s) => s.id === item.submissionId)!;
     const fail = (message: string) => {
       out.push({ submissionId: sub.id, status: "failed", message });
     };
+    if (item.action === "cleanup") {
+      try {
+        const copy = await deps.readPrivate(sub.clipUrl);
+        const bad = copy ? checkBytes(copy, sub) : "missing";
+        if (bad) {
+          fail(`private copy ${bad}; public blob kept`);
+          continue;
+        }
+        await deps.deletePublic(item.pathname!);
+        out.push({ submissionId: sub.id, status: "public_deleted", message: "private copy verified; public blob at the same pathname deleted (if it existed)" });
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+      }
+      continue;
+    }
     try {
       const original = await deps.downloadPublic(sub.clipUrl);
       if (!original) {

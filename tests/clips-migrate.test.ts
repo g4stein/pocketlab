@@ -97,7 +97,25 @@ describe("migration of public clips (scripts/clips-migrate.ts)", () => {
     const { deps, log } = fakeDeps();
     const out = await runClipMigration(migrationDb(), { send: true, deletePublic: true }, deps);
     assert.equal(out[0].status, "migrated_public_deleted");
-    assert.equal(log.at(-1), `delete ${PUBLIC_URL}`);
+    const update = log.indexOf("update sub_case_1 true blob-private");
+    assert.ok(update >= 0 && log.indexOf(`delete ${PUBLIC_URL}`) === update + 1, log.join("\n"));
+  });
+
+  it("a later --send --delete-public run cleans up a clip migrated earlier, after re-verifying the private copy", async () => {
+    const db = migrationDb();
+    const migrated = db.submissions[0];
+    Object.assign(migrated, { clipUrl: "https://privstore.private.blob.vercel-storage.com/clips/case_1/clip-secret.mp4", clipStorage: "blob-private" });
+    assert.equal(planClipMigration(db).find((p) => p.submissionId === migrated.id)?.action, "skip", "no cleanup without --delete-public");
+    const { deps, log } = fakeDeps();
+    const out = await runClipMigration(db, { send: true, deletePublic: true }, deps);
+    assert.equal(out[0].status, "public_deleted");
+    assert.deepEqual(log.slice(0, 2), ["read https://privstore.private.blob.vercel-storage.com/clips/case_1/clip-secret.mp4", "delete clips/case_1/clip-secret.mp4"]);
+    assert.ok(!log.some((l) => l.startsWith("update") || l.startsWith("put")), "submission untouched");
+
+    const bad = fakeDeps({ readPrivate: async () => CLIP.slice(0, 10) });
+    const refused = await runClipMigration(db, { send: true, deletePublic: true }, bad.deps);
+    assert.equal(refused[0].status, "failed");
+    assert.ok(!bad.log.some((l) => l.startsWith("delete")), "public blob kept when the private copy does not verify");
   });
 
   it("a hash or size mismatch stops before anything is repointed or deleted", async () => {
@@ -107,7 +125,7 @@ describe("migration of public clips (scripts/clips-migrate.ts)", () => {
       const { deps, log } = fakeDeps(over);
       const out = await runClipMigration(migrationDb(), { send: true, deletePublic: true }, deps);
       assert.equal(out[0].status, "failed");
-      assert.ok(!log.some((l) => l.startsWith("update") || l.startsWith("delete")), log.join("\n"));
+      assert.ok(!log.some((l) => l.startsWith("update") || l === `delete ${PUBLIC_URL}`), log.join("\n"));
     }
   });
 
