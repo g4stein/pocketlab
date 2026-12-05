@@ -9,6 +9,20 @@ import type { TokenSymbol } from "@/lib/celo-config";
 
 export type CaseSource = "preview" | "store";
 
+/** Mirrors ReceiptEvent["kind"] in the server-only store (kept in sync by tests/release-verdict.test.ts). */
+export type ReceiptKind =
+  | "buy_call"
+  | "x402_payment_received"
+  | "x402_unlock_received"
+  | "x402_payment_sent"
+  | "payout_transfer"
+  | "textile_swap"
+  | "erc8004_register"
+  | "altana_wallet_created"
+  | "altana_session_granted"
+  | "altana_session_revoked"
+  | "altana_execute";
+
 export type NetworkProfile = "2g" | "3g" | "4g" | "5g" | "wifi";
 
 export interface BenchDevice {
@@ -53,6 +67,10 @@ export type ReceiptStatus = "settled" | "awaiting" | "blocked" | "simulated";
 
 export interface BenchReceiptLine {
   id: string;
+  /** Machine kind of the receipt (absent on preview lines). */
+  kind?: ReceiptKind;
+  /** "RUN #01" / "RUN #02" for order, unlock and payout lines. */
+  run?: "RUN #01" | "RUN #02";
   /** Short machine label, e.g. "X402 · RUN #01". */
   step: string;
   title: string;

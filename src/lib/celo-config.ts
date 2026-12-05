@@ -245,6 +245,25 @@ export function x402AssetByAddress(address: string): X402AssetConfig | undefined
 /** Local stablecoins a tester may choose for payout (each converted from USD₮ via Textile FX RFQ v2). */
 export const PAYOUT_LOCAL_TOKENS = ["cNGN", "wBRL", "wARS", "wMXN", "wCOP", "IDRX"] as const satisfies readonly TokenSymbol[];
 
+/**
+ * Wallets run or funded by the PocketLab team. Receipts that involve only
+ * these are labelled "team-run" on the public pages, never counted as
+ * independent use (Loops FAQ: a wallet outside the team and not funded by it).
+ * Add any new team wallet here before it transacts.
+ */
+export const TEAM_ADDRESSES: readonly Address[] = [
+  "0xC5635c2803c775eC65D61c6d86B2efF8B2b898bA", // agent wallet, x402 PayTo, ERC-8004 #10203
+  "0xA52e666d71AE89a6656EE8b04b8Ee032D0a7ea4e", // retired test wallet, Self agent #252
+  "0xEB2Dd12d83aee94B7D4F58C7CF1299f55eb820ae", // Self agent #254 (same human, Sybil demo)
+  "0x45c8acC11A6B9AdE94B7C632c82bd3A3c205c3f7", // builder's own tester agent, Self #256
+  "0x610cEDff3B69074F135282D22F78D4D80BBE0C12", // builder's own payout wallet (tester runs)
+  "0x234dd71B775F8072cE5437879CB6ed1b83245c4a", // team-funded test buyer
+];
+
+export function isTeamAddress(a: string | null | undefined): boolean {
+  return Boolean(a) && TEAM_ADDRESSES.some((t) => t.toLowerCase() === a!.toLowerCase());
+}
+
 /* -------------------------------------------------------------------------- */
 /* Off-chain services                                                           */
 /* -------------------------------------------------------------------------- */

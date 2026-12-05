@@ -142,8 +142,11 @@ export function toReceiptLine(r: ReceiptEvent, runLabel?: string): BenchReceiptL
   const rampUrl = r.kind === "payout_transfer" && r.txHash
     ? ripioRampUrl({ token: r.token, amount: r.amount, address: r.to })
     : null;
+  const perRun = r.kind === "x402_payment_received" || r.kind === "x402_unlock_received" || r.kind === "payout_transfer";
   return {
     id: r.id,
+    kind: r.kind,
+    ...(perRun && (runLabel === "RUN #01" || runLabel === "RUN #02") ? { run: runLabel } : {}),
     step: runLabel && (r.kind === "x402_payment_received" || r.kind === "x402_unlock_received" || r.kind === "payout_transfer")
       ? `${STEP_LABEL[r.kind]} · ${runLabel}`
       : STEP_LABEL[r.kind],
