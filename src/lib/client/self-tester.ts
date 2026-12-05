@@ -69,8 +69,12 @@ export function importAgent(privateKey: string, humanAddress: `0x${string}` | nu
   return a;
 }
 
-/** The Self app request that registers `agent` under `humanAddress` (linked mode). */
-export async function buildRegistrationApp(agent: StoredAgent, humanAddress: `0x${string}`, nonce: string) {
+/**
+ * The Self app request that registers `agent` under `humanAddress` (linked mode).
+ * `deeplinkCallback` is where the Self app sends the tester back after the proof
+ * when it was opened from a link on the same phone.
+ */
+export async function buildRegistrationApp(agent: StoredAgent, humanAddress: `0x${string}`, nonce: string, deeplinkCallback = "") {
   const { SelfAppBuilder } = await import("@selfxyz/qrcode");
   const sig = await signRegistrationChallenge(agent.privateKey, {
     humanIdentifier: humanAddress,
@@ -88,7 +92,18 @@ export async function buildRegistrationApp(agent: StoredAgent, humanAddress: `0x
     userIdType: "hex",
     userDefinedData: buildAdvancedRegisterUserDataAscii({ agentAddress: agent.address, signature: sig, disclosures: REGISTRATION_DISCLOSURES }),
     disclosures: REGISTRATION_DISCLOSURES,
+    deeplinkCallback,
   }).build();
+}
+
+/**
+ * Same-phone path (Self docs, "Use deeplinking"): a universal link that opens
+ * the Self app with the full request, so the tester never has to scan a QR
+ * code shown on their own screen.
+ */
+export async function registrationLink(app: Awaited<ReturnType<typeof buildRegistrationApp>>): Promise<string> {
+  const { getUniversalLink } = await import("@selfxyz/qrcode");
+  return getUniversalLink(app);
 }
 
 /** Self Agent ID request headers, byte for byte what SelfAgent.signRequest produces. */

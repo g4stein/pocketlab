@@ -4,8 +4,9 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 
 import { CopyButton, Status } from "@/components/ui";
+import { detectDevice } from "@/lib/client/device";
 import { isAddress, truncateMiddle } from "@/lib/format";
-import { buildRegistrationApp, createAgent, fetchAgentStatus, forgetAgent, importAgent, loadAgent, saveAgent, type StoredAgent } from "@/lib/client/self-tester";
+import { buildRegistrationApp, createAgent, fetchAgentStatus, forgetAgent, importAgent, loadAgent, registrationLink, saveAgent, type StoredAgent } from "@/lib/client/self-tester";
 
 // The Self QR component uses browser-only APIs (websocket, lottie): never render it on the server.
 const SelfQR = dynamic(() => import("@selfxyz/qrcode").then((m) => m.SelfQRcodeWrapper), { ssr: false, loading: () => <p className="text-[14px] text-ink-3">Loading the Self QR code…</p> });
@@ -30,6 +31,27 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importKey, setImportKey] = useState("");
+  /** Universal link that opens the Self app with this request (same-phone path). */
+  const [link, setLink] = useState<string | null>(null);
+  /** Phone or tablet: the Self app is on this device, so lead with the link, not the QR. */
+  const [sameDevice, setSameDevice] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [poke, setPoke] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    void detectDevice().then((d) => alive && setSameDevice(d.platform !== null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Coming back from the Self app: check the registry right away instead of waiting for the next poll.
+  useEffect(() => {
+    const onShow = () => document.visibilityState === "visible" && setPoke((n) => n + 1);
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, []);
 
   const report = useCallback((a: StoredAgent | null, id: string | null, ok: boolean) => onChange({ agent: a, agentId: id, verified: ok }), [onChange]);
 
@@ -55,8 +77,13 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
       report(agent, s.agentId, s.verified);
       if (!s.verified && !app && agent.humanAddress) {
         try {
-          const built = await buildRegistrationApp(agent, agent.humanAddress, s.nonce);
-          if (alive) setApp(built);
+          const back = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+          const built = await buildRegistrationApp(agent, agent.humanAddress, s.nonce, back);
+          const url = await registrationLink(built);
+          if (alive) {
+            setApp(built);
+            setLink(url);
+          }
         } catch (err) {
           if (alive) setError(err instanceof Error ? err.message : "Could not build the Self request");
         }
@@ -68,13 +95,14 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
       alive = false;
       clearInterval(t);
     };
-  }, [agent, app, report]);
+  }, [agent, app, report, poke]);
 
   function create() {
     setError(null);
     if (!isAddress(payoutAddress)) return setError("Enter your wallet address first (it is also where you get paid).");
     const a = createAgent(payoutAddress as `0x${string}`);
     setApp(null);
+    setLink(null);
     setAgent(a);
   }
 
@@ -85,6 +113,7 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
       setImportKey("");
       setImporting(false);
       setApp(null);
+    setLink(null);
       setAgent(a);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid key");
@@ -97,6 +126,7 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
     setAgentId(null);
     setVerified(false);
     setApp(null);
+    setLink(null);
     report(null, null, false);
   }
 
@@ -162,6 +192,7 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
               const a = { ...agent, humanAddress: payoutAddress as `0x${string}` };
               saveAgent(a);
               setApp(null);
+    setLink(null);
               setAgent(a);
             }}
           >
@@ -171,15 +202,53 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
       )}
 
       {!verified && agent.humanAddress && (
-        <div className="grid justify-items-center gap-3 rounded-xl border border-line p-4 text-center">
-          <p className="text-[14px] text-ink-2">
-            1. Install <strong className="font-medium">Self</strong> (App Store / Google Play) and add your passport or Aadhaar. 2. On this phone tap the button below; on a computer scan the QR with the Self app. This page turns green by itself once the proof lands on Celo.
-          </p>
-          {app ? (
-            <SelfQR selfApp={app} onSuccess={() => setError(null)} onError={(e) => setError(e.reason ?? e.error_code ?? "Self verification failed")} variant="hybrid" />
-          ) : (
+        <div className="grid min-w-0 gap-3 rounded-xl border border-line p-4">
+          <ol className="grid list-decimal gap-1 pl-5 text-[14px] text-ink-2">
+            <li>
+              Install <strong className="font-medium">Self</strong> (App Store / Google Play) and add your passport or Aadhaar.
+            </li>
+            {sameDevice ? (
+              <>
+                <li>Tap <strong className="font-medium">Open the Self app</strong> below and approve the request. No scanning needed.</li>
+                <li>Self sends you back here. This page turns green by itself once the proof lands on Celo (usually under a minute).</li>
+              </>
+            ) : (
+              <>
+                <li>Scan the QR code with the Self app, or send the link to your phone and open it there.</li>
+                <li>This page turns green by itself once the proof lands on Celo.</li>
+              </>
+            )}
+          </ol>
+
+          {!app || !link ? (
             <p className="text-[14px] text-ink-3">Preparing your Self request…</p>
+          ) : sameDevice ? (
+            <div className="grid gap-2">
+              <a href={link} className="btn w-full text-center" rel="noopener">
+                Open the Self app
+              </a>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-3">
+                <button type="button" className="underline" onClick={() => setShowQr((v) => !v)}>
+                  {showQr ? "Hide the QR code" : "Self is on another phone? Show a QR code"}
+                </button>
+                <CopyButton value={link} label="Copy link" />
+              </div>
+              {showQr && (
+                <div className="grid justify-items-center">
+                  <SelfQR selfApp={app} onSuccess={() => setError(null)} onError={(e) => setError(e.reason ?? e.error_code ?? "Self verification failed")} variant="hybrid" size={240} />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid justify-items-center gap-2">
+              <SelfQR selfApp={app} onSuccess={() => setError(null)} onError={(e) => setError(e.reason ?? e.error_code ?? "Self verification failed")} variant="hybrid" />
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[13px] text-ink-3">
+                <span>Hard to scan?</span>
+                <CopyButton value={link} label="Copy link for your phone" />
+              </div>
+            </div>
           )}
+          <p className="text-[13px] text-ink-3">Already approved in Self? Keep this page open: it checks Celo every few seconds.</p>
         </div>
       )}
 
