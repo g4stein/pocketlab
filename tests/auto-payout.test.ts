@@ -118,9 +118,13 @@ interface Harness {
   ex: ReturnType<typeof fakeExec>["ex"];
   deps: () => PayoutDeps;
   textileCalls: string[];
+  proofReads: bigint[];
 }
 
-async function harness(opts: { payoutToken?: "USDT" | "wBRL"; quoteFailAt?: number; unlocked?: boolean; seed?: (db: Database) => void } = {}): Promise<Harness> {
+async function harness(
+  opts: { payoutToken?: "USDT" | "wBRL"; quoteFailAt?: number; unlocked?: boolean; seed?: (db: Database) => void; proof?: "fresh" | "stale" | "rpc_down" } = {},
+): Promise<Harness> {
+  const proofReads: bigint[] = [];
   const store = new Store(new MemoryAdapter());
   await store.update((db) => {
     db.altanaSessions.push(sessionState());
@@ -155,7 +159,17 @@ async function harness(opts: { payoutToken?: "USDT" | "wBRL"; quoteFailAt?: numb
     store,
     ex,
     textileCalls,
-    deps: () => ({ altana, textile, readAllowance: async () => BigInt(0) }),
+    proofReads,
+    deps: () => ({
+      altana,
+      textile,
+      readAllowance: async () => BigInt(0),
+      readHumanProof: async (agentId) => {
+        proofReads.push(agentId);
+        if (opts.proof === "rpc_down") throw new Error("fetch failed");
+        return { hasHumanProof: true, isProofFresh: opts.proof !== "stale" };
+      },
+    }),
   };
 }
 
@@ -289,5 +303,81 @@ describe("accept → payout: Textile FX corridor (USD₮ → wBRL)", () => {
     assert.equal(h.ex.executes, 2, "one swap, one transfer in total");
     assert.equal(h.textileCalls.filter((u) => u.endsWith("/rfq/request")).length, rfqs, "no second firm quote");
     assert.equal((await h.store.read()).receipts.filter((r) => r.kind === "textile_swap").length, 1);
+  });
+});
+
+describe("one funded order pays once", () => {
+  /** A second recording on the same order (e.g. a race between two testers). */
+  const secondSubmission = (db: Database) => {
+    db.runs.push({ ...db.runs[0], id: "run_b", createdAt: new Date(NOW - 5_000).toISOString(), selfAgentId: "202", humanNullifier: "999", testerAgentAddress: STRANGER, payoutAddress: STRANGER });
+    db.submissions.push({ ...db.submissions[0], id: "sub_b", runId: "run_b", createdAt: new Date(NOW - 4_000).toISOString() });
+  };
+
+  it("after a paid payout, a later recording on the same order is refused, nothing is sent", async () => {
+    const h = await harness();
+    const claim = await accept(h.store);
+    assert.ok(claim.ok);
+    await executePayout(h.store, claim.payout.id, h.deps, () => NOW);
+    await h.store.update(secondSubmission);
+    const again = await accept(h.store, BUYER, "sub_b");
+    assert.ok(!again.ok && again.error.status === 409 && /already accepted submission sub_case_1/.test(again.error.message));
+    assert.equal(h.ex.executes, 1);
+    assert.equal((await h.store.read()).payouts.length, 1);
+  });
+
+  it("a payout that failed before broadcasting stays locked to its submission", async () => {
+    const h = await harness({ proof: "stale" });
+    const claim = await accept(h.store);
+    assert.ok(claim.ok);
+    assert.equal((await executePayout(h.store, claim.payout.id, h.deps, () => NOW)).status, "failed");
+    await h.store.update(secondSubmission);
+    const other = await accept(h.store, BUYER, "sub_b");
+    assert.ok(!other.ok && other.error.status === 409, "a failed payout does not free the order for another recording");
+  });
+
+  it("retry after a lost response: a timed-out run is never paid twice", async () => {
+    const h = await harness();
+    const claim = await accept(h.store);
+    assert.ok(claim.ok && claim.execute);
+    // The function died after claiming (response lost). Retrying inside the lease is refused…
+    const during = await h.store.update((db) => acceptSubmission(db, { orderId: "case_1", submissionId: "sub_case_1", buyer: BUYER, nowMs: NOW + 1_000 }));
+    assert.ok(!during.ok && during.error.status === 409);
+    // …and after it, the payout goes to needs_review: a person checks Celoscan, nothing is resent.
+    const after = await h.store.update((db) => acceptSubmission(db, { orderId: "case_1", submissionId: "sub_case_1", buyer: BUYER, nowMs: NOW + 6 * 60_000 }));
+    assert.ok(after.ok && !after.execute && after.payout.status === "needs_review");
+    assert.equal(h.ex.executes, 0);
+  });
+});
+
+describe("Self proof is re-checked right before paying", () => {
+  it("pays when the tester's proof is still fresh, after reading the registry", async () => {
+    const h = await harness();
+    const claim = await accept(h.store);
+    assert.ok(claim.ok);
+    const p = await executePayout(h.store, claim.payout.id, h.deps, () => NOW);
+    assert.equal(p.status, "paid");
+    assert.deepEqual(h.proofReads, [BigInt(101)]);
+  });
+
+  it("a stale proof fails the payout before anything is simulated or sent; it is retryable", async () => {
+    const h = await harness({ proof: "stale" });
+    const claim = await accept(h.store);
+    assert.ok(claim.ok);
+    const p = await executePayout(h.store, claim.payout.id, h.deps, () => NOW);
+    assert.equal(p.status, "failed");
+    assert.equal(p.error?.code, "SELF_PROOF_STALE");
+    assert.equal(h.ex.quotes + h.ex.executes, 0);
+    const retry = await accept(h.store);
+    assert.ok(retry.ok && retry.execute, "the buyer can accept again once the tester refreshes the proof");
+  });
+
+  it("a registry read failure sends nothing", async () => {
+    const h = await harness({ proof: "rpc_down" });
+    const claim = await accept(h.store);
+    assert.ok(claim.ok);
+    const p = await executePayout(h.store, claim.payout.id, h.deps, () => NOW);
+    assert.equal(p.status, "failed");
+    assert.equal(p.error?.code, "RPC_ERROR");
+    assert.equal(h.ex.executes, 0);
   });
 });
