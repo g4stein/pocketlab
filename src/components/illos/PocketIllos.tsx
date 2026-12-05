@@ -7,7 +7,7 @@
  */
 import type { CSSProperties } from "react";
 
-import { Box, Coin, FaceY, FaceZ, Lab, Line, makeIso, type Iso } from "./iso";
+import { Box, Coin, FaceY, FaceZ, Line, makeIso, type Iso } from "./iso";
 
 type ScreenVariant = "fail" | "pass" | "rec";
 
@@ -178,7 +178,7 @@ export function HeroBenchIllo() {
   const aTop = iso.p(8, 4.4, 8.6);
   const bTop = iso.p(16, 4.4, 8.6);
   return (
-    <svg viewBox="0 0 640 380" aria-hidden>
+    <svg viewBox="112 2 496 368" aria-hidden>
       <Plate iso={iso} w={24} d={14} />
       <Line iso={iso} from={[agent.x + 3, agent.y + 1.5, 0]} to={[8, 6.4, 0]} className="il-dash" />
       <Line iso={iso} from={[agent.x + 3, agent.y + 2.4, 0]} to={[16, 6.6, 0]} className="il-dash" />
@@ -191,10 +191,6 @@ export function HeroBenchIllo() {
       <Coin iso={iso} x={17.4} y={6.4} z={0.6} r={0.85} className="a a-coin" style={{ ...off(coinB), ...delay(3) }} />
       <Badge at={[aTop[0] - 4, aTop[1] - 20]} tone="alert" text="00:08.4" className="a a-pop" style={delay(0.6)} />
       <CheckBadge at={[bTop[0] - 2, bTop[1] - 20]} className="a a-check" />
-      <Lab at={[140, 262]} to={iso.p(agent.x + 0.6, agent.y + 3, 1.2)} anchor="end">BUYER AGENT · X402</Lab>
-      <Lab at={[60, 74]} to={iso.p(6.4, 4.4, 5)}>RUN #01 · BLOCKED</Lab>
-      <Lab at={[620, 150]} to={iso.p(18, 4.4, 5)} anchor="end">RUN #02 · PASSED</Lab>
-      <Lab at={[600, 318]} to={iso.p(21, 7.8, 3.6)} anchor="end">RECEIPT · ERC-8021</Lab>
     </svg>
   );
 }
@@ -206,7 +202,7 @@ export function GuardrailIllo() {
   const iso = makeIso(150, 40, 14);
   const bars = [1.0, 1.6, 2.2, 2.8, 3.6];
   return (
-    <svg viewBox="0 0 460 280" aria-hidden>
+    <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">
       <Plate iso={iso} w={20} d={10} />
       {/* spend cap gauge */}
       {bars.map((h, i) => (
@@ -237,9 +233,6 @@ export function GuardrailIllo() {
       <g className="a a-lid">
         <Box iso={iso} x={13.4} y={3.4} z={1.4} w={4.2} d={4.2} h={1.8} top="il-glass" left="il-glass" right="il-glass" />
       </g>
-      <Lab at={[20, 30]} to={iso.p(9.5, 2.4, 3.6)}>SPEND CAP · PER DAY</Lab>
-      <Lab at={[20, 252]} to={iso.p(4, 8.6, 0.5)}>ALLOWLIST · USD₮ · REACTOR</Lab>
-      <Lab at={[440, 64]} to={iso.p(17.6, 3.4, 3.2)} anchor="end">GUARDED REVOKE</Lab>
     </svg>
   );
 }
@@ -252,7 +245,7 @@ export function BuyerIllo() {
   const agentTop = iso.p(4.5, 4.5, 2.6);
   const coin = iso.p(13.6, 9.6, 0.6);
   return (
-    <svg viewBox="0 0 460 280" aria-hidden>
+    <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">
       <Plate iso={iso} w={20} d={12} />
       <Line iso={iso} from={[4.5, 6.2, 0]} to={[11.5, 7.2, 0]} className="il-dash" />
       <Agent iso={iso} x={3} y={3} />
@@ -265,8 +258,6 @@ export function BuyerIllo() {
         className="a a-coin"
         style={{ ...v("--c-x0", `${(agentTop[0] - coin[0]).toFixed(0)}px`), ...v("--c-y0", `${(agentTop[1] - coin[1]).toFixed(0)}px`) }}
       />
-      <Lab at={[20, 30]} to={iso.p(3.5, 3.2, 2.4)}>X402 · USD₮ · ONE TASK</Lab>
-      <Lab at={[440, 260]} to={iso.p(14.5, 7.9, 2)} anchor="end">REAL ANDROID · 360×800</Lab>
     </svg>
   );
 }
@@ -276,7 +267,7 @@ export function TesterIllo() {
   const top = iso.p(8, 6.4, 8.8);
   const rec = iso.p(6.6, 6.4, 7.6);
   return (
-    <svg viewBox="0 0 460 280" aria-hidden>
+    <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">
       <Plate iso={iso} w={20} d={12} />
       <Phone iso={iso} x={5} y={5} variant="rec" id="pl-tester" />
       <circle cx={rec[0]} cy={rec[1]} r={4} className="il-alert a a-rec" />
@@ -285,17 +276,15 @@ export function TesterIllo() {
       </g>
       <Box iso={iso} x={13} y={6} z={0} w={3.2} d={3.2} h={0.6} />
       <Coin iso={iso} x={14.6} y={7.6} z={0.6} className="a a-pop" style={delay(1)} />
-      <Lab at={[20, 30]} to={iso.p(5.5, 6.4, 8)}>SCREEN RECORDING</Lab>
-      <Lab at={[440, 250]} to={iso.p(15.6, 7.6, 0.8)} anchor="end">PAYOUT · USD₮ OR LOCAL</Lab>
     </svg>
   );
 }
 
-export function JudgeIllo() {
+export function AuditIllo() {
   const iso = makeIso(150, 40, 14);
   const check = iso.p(12, 5, 5.2);
   return (
-    <svg viewBox="0 0 460 280" aria-hidden>
+    <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">
       <Plate iso={iso} w={20} d={12} />
       {/* ledger sheet */}
       <FaceZ iso={iso} z={0.05} x0={3} x1={15} y0={3} y1={9} className="il-screen il-face" />
@@ -312,8 +301,6 @@ export function JudgeIllo() {
         <Box iso={iso} x={10.2} y={4.8} z={2.2} w={1} d={1} h={1.6} />
       </g>
       <CheckBadge at={[check[0], check[1]]} className="a a-check" />
-      <Lab at={[20, 30]} to={iso.p(3.4, 3.2, 0.1)}>CELOSCAN · ERC-8021 DECODE</Lab>
-      <Lab at={[440, 255]} to={iso.p(14, 8.4, 0.1)} anchor="end">ONE-SCREEN AUDIT</Lab>
     </svg>
   );
 }

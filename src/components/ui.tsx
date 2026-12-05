@@ -1,147 +1,114 @@
 "use client";
 
-import { ArrowUpRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { ArrowUpRight, Ban, Check, CircleDashed, CircleHelp, Clock3, TriangleAlert } from "lucide-react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import type { AltanaProofPublic, ApiError } from "@/lib/bench-model";
 import { formatToken, truncateMiddle, txUrl } from "@/lib/format";
+import type { StepStatus } from "@/lib/release-verdict";
 
-export type Tone = "neutral" | "live" | "fail" | "warn" | "idle";
+/* -------------------------------------------------------------------------- */
+/* Evidence chip                                                               */
+/* -------------------------------------------------------------------------- */
 
-const PILL_TONE: Record<Tone, string> = {
-  neutral: "",
-  live: "is-live",
-  fail: "is-fail",
-  warn: "is-warn",
-  idle: "",
-};
+/**
+ * What a status means as evidence. The icon carries the meaning; colour repeats it.
+ *   verified  only with a tx hash or a recorded Self proof
+ *   pending   waiting on a step that has not happened yet
+ *   missing   no evidence (a step without a tx, a sample, an untagged payout)
+ *   unknown   not checked
+ *   refused   the chain, the gate or the relay said no
+ * "Not applicable" gets no chip: render plain text (`<NotApplicable>`).
+ */
+export type ChipKind = "verified" | "pending" | "missing" | "unknown" | "refused";
 
-export function Pill({
-  tone = "neutral",
-  dot = false,
-  mono = false,
+const CHIP_ICON = { verified: Check, pending: Clock3, missing: CircleDashed, unknown: CircleHelp, refused: Ban } as const;
+
+export function Chip({
+  kind,
   children,
+  standalone = false,
   title,
   className = "",
+  style,
 }: {
-  tone?: Tone;
-  dot?: boolean;
-  mono?: boolean;
+  kind: ChipKind;
   children: ReactNode;
+  /** 28px tall when it stands on its own line, 24px inline. */
+  standalone?: boolean;
   title?: string;
   className?: string;
+  style?: CSSProperties;
 }) {
+  const Icon = CHIP_ICON[kind];
   return (
-    <span title={title} className={`pill ${PILL_TONE[tone]} ${mono ? "pill-mono" : ""} ${className}`}>
-      {dot && <span aria-hidden className={`dot ${tone === "idle" ? "opacity-40" : ""}`} />}
-      {children}
+    <span className={`chip chip-${kind} ${standalone ? "lg" : ""} ${className}`} title={title} style={style}>
+      <Icon aria-hidden strokeWidth={2} />
+      <span>{children}</span>
     </span>
   );
 }
 
-/** SAMPLE (no mainnet tx) vs VERIFIED MAINNET CASE vs UNFUNDED. `previewText` relabels the sample (e.g. "Practice · not paid"). */
-export function SourceBadge({ source, fundedOnchain, previewText }: { source: "preview" | "store"; fundedOnchain: boolean; previewText?: string }) {
-  if (source === "preview") {
-    return (
-      <Pill tone="warn" dot mono>
-        {previewText ?? "SAMPLE · NOT PAID · NO MAINNET TX"}
-      </Pill>
-    );
+export function NotApplicable({ children }: { children: ReactNode }) {
+  return <span className="na">{children}</span>;
+}
+
+const STEP_CHIP: Record<Exclude<StepStatus, "not_applicable">, { kind: ChipKind; text: string }> = {
+  verified: { kind: "verified", text: "Verified" },
+  pending: { kind: "pending", text: "Pending" },
+  missing: { kind: "missing", text: "Missing" },
+  unknown: { kind: "unknown", text: "Not checked" },
+  refused: { kind: "refused", text: "Refused" },
+};
+
+/** A release-verdict step status (src/lib/release-verdict.ts) as a chip. Never adds meaning of its own. */
+export function StepChip({ status, verifiedText, className }: { status: StepStatus; verifiedText?: string; className?: string }) {
+  if (status === "not_applicable") return <NotApplicable>Not applicable</NotApplicable>;
+  const c = STEP_CHIP[status];
+  return (
+    <Chip kind={c.kind} className={className}>
+      {status === "verified" && verifiedText ? verifiedText : c.text}
+    </Chip>
+  );
+}
+
+/** "Sample" and "Practice" carry no evidence at all: a dashed chip, never a verified one. */
+export function SampleChip({ text = "Sample · no mainnet tx" }: { text?: string }) {
+  return <Chip kind="missing">{text}</Chip>;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Time                                                                        */
+/* -------------------------------------------------------------------------- */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Relative time under 7 days ("12s ago", "3h ago"), an absolute UTC date after ("3 Dec 2026"). */
+export function when(now: number, at: string | number | null | undefined): string | null {
+  if (!now || at === null || at === undefined) return null;
+  const t = typeof at === "number" ? at : Date.parse(at);
+  if (!Number.isFinite(t)) return null;
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 7 * 86400) {
+    if (s < 90) return `${Math.max(1, s)}s ago`;
+    if (s < 5400) return `${Math.round(s / 60)}m ago`;
+    if (s < 129600) return `${Math.round(s / 3600)}h ago`;
+    return `${Math.round(s / 86400)}d ago`;
   }
-  if (fundedOnchain) {
-    return (
-      <Pill tone="live" dot mono>
-        VERIFIED MAINNET CASE
-      </Pill>
-    );
-  }
-  return (
-    <Pill tone="idle" dot mono>
-      UNFUNDED · NO MAINNET TX
-    </Pill>
-  );
+  const d = new Date(t);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
-export function Status({ tone, children, className = "" }: { tone: "ok" | "bad" | "warn" | "idle"; children: ReactNode; className?: string }) {
-  return (
-    <span className={`status ${tone === "warn" ? "" : tone} ${className}`}>
-      <i aria-hidden />
-      {children}
-    </span>
-  );
-}
-
-/** A tx hash rendered as a Celoscan link, or an explicit AWAITING MAINNET TX slot. */
-export function TxRef({
-  hash,
-  attributionVerified,
-  compact = false,
-}: {
-  hash: string | null | undefined;
-  attributionVerified?: boolean | null;
-  compact?: boolean;
-}) {
-  const url = txUrl(hash);
-  if (!url || !hash) {
-    return <span className="tick awaiting font-mono text-[12px] tracking-[0.02em] uppercase">Awaiting mainnet tx</span>;
-  }
-  return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-0.5 font-mono text-[13px] text-ink underline decoration-line-2 underline-offset-3 hover:decoration-ink"
-      >
-        {truncateMiddle(hash, compact ? 6 : 10, compact ? 4 : 8)}
-        <ArrowUpRight size={12} aria-hidden />
-      </a>
-      {attributionVerified !== undefined && <AttributionBadge verified={attributionVerified} />}
-    </span>
-  );
-}
-
-export function AttributionBadge({ verified }: { verified: boolean | null }) {
-  if (verified === true) return <Status tone="ok">ERC-8021 tag OK</Status>;
-  if (verified === false) return <Status tone="bad">ERC-8021 untagged</Status>;
-  return <Status tone="idle">ERC-8021 unchecked</Status>;
-}
-
-/** Renders the structured 501 / error envelope. */
-export function ApiNotice({ error, className = "" }: { error: ApiError; className?: string }) {
-  const notWired = error.code === "NOT_WIRED_YET";
-  return (
-    <div
-      role="status"
-      className={`rounded-xl border px-4 py-3 text-[14px] leading-relaxed ${
-        notWired ? "border-line bg-bg-2 text-ink" : "border-fail/40 bg-fail-tint text-ink"
-      } ${className}`}
-    >
-      <div className={`label ${notWired ? "" : "text-fail!"}`}>
-        {notWired ? `501 · Not wired yet${error.plannedTask ? ` · ${error.plannedTask}` : ""}` : error.code}
-        {error.endpoint && <span className="normal-case tracking-normal"> · {error.endpoint}</span>}
-      </div>
-      <p className="mt-1 text-ink-2">{error.message}</p>
-      {error.issues && error.issues.length > 0 && (
-        <ul className="mt-1 list-inside list-disc text-fail">
-          {error.issues.map((i) => (
-            <li key={`${i.path}-${i.message}`}>
-              {i.path ? `${i.path}: ` : ""}
-              {i.message}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
+/* -------------------------------------------------------------------------- */
+/* Hashes, addresses, copy                                                     */
+/* -------------------------------------------------------------------------- */
 
 export function CopyButton({ value, label = "Copy", className = "" }: { value: string; label?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      className={`btn ghost btn-sm h-8! px-3! text-[13px]! ${className}`}
+      className={`btn ghost btn-sm min-h-8! shrink-0 px-3! text-[13px]! ${className}`}
       onClick={() => {
         navigator.clipboard?.writeText(value).then(
           () => {
@@ -158,6 +125,62 @@ export function CopyButton({ value, label = "Copy", className = "" }: { value: s
   );
 }
 
+/** A hash or address, middle-truncated 6…4 on one line. The full value is in the tooltip (and the Copy button beside it). */
+export function Hash({ value, href, className = "" }: { value: string; href?: string | null; className?: string }) {
+  const short = truncateMiddle(value, 6, 4);
+  if (!href) {
+    return (
+      <span className={`hash ${className}`} title={value}>
+        {short}
+      </span>
+    );
+  }
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={`hash link ${className}`} title={value}>
+      {short}
+      <ArrowUpRight size={12} aria-hidden />
+    </a>
+  );
+}
+
+/** A tx hash as a Celoscan link, or a dashed "No tx yet" chip. `attributionVerified` adds the ERC-8021 tag chip. */
+export function TxRef({ hash, attributionVerified, missingText = "No tx yet" }: { hash: string | null | undefined; attributionVerified?: boolean | null; missingText?: string }) {
+  const url = txUrl(hash);
+  if (!url || !hash) return <Chip kind="missing">{missingText}</Chip>;
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+      <Hash value={hash} href={url} />
+      {attributionVerified !== undefined && <AttributionChip verified={attributionVerified} />}
+    </span>
+  );
+}
+
+export function AttributionChip({ verified }: { verified: boolean | null }) {
+  if (verified === true) return <Chip kind="verified">ERC-8021 tag checked</Chip>;
+  if (verified === false) return <Chip kind="missing">Untagged</Chip>;
+  return <Chip kind="unknown">Tag not checked</Chip>;
+}
+
+/** Card evidence footer: the hash link, Copy, and when it was last read. */
+export function EvidenceFoot({ hash, checked, children }: { hash?: string | null; checked?: string | null; children?: ReactNode }) {
+  return (
+    <div className="card-foot">
+      {hash && txUrl(hash) ? (
+        <>
+          <Hash value={hash} href={txUrl(hash)} />
+          <CopyButton value={hash} />
+        </>
+      ) : null}
+      {children}
+      {checked && <span className="ml-auto text-ink-3">Checked {checked}</span>}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Layout pieces                                                               */
+/* -------------------------------------------------------------------------- */
+
 /** Ferrow-style segmented control (radio group). */
 export function Segmented<T extends string>({
   value,
@@ -170,10 +193,10 @@ export function Segmented<T extends string>({
   options: { value: T; label: ReactNode }[];
   onChange: (v: T) => void;
   label: string;
-  size?: "md" | "lg";
+  size?: "sm" | "md" | "lg";
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className={`seg ${size === "lg" ? "lg" : ""}`}>
+    <div role="radiogroup" aria-label={label} className={`seg ${size === "md" ? "" : size}`}>
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
           {o.label}
@@ -183,39 +206,23 @@ export function Segmented<T extends string>({
   );
 }
 
-export function KeyValue({ k, children, className = "" }: { k: string; children: ReactNode; className?: string }) {
-  return (
-    <div className={`min-w-0 ${className}`}>
-      <div className="label">{k}</div>
-      <div className="mt-1 min-w-0 font-mono text-[14px] break-words text-ink">{children}</div>
-    </div>
-  );
-}
-
-export function CardHead({ title, aside, no }: { title: string; aside?: ReactNode; no?: string }) {
+/** Card head: a plain-sentence title and at most one chip. `id` keeps the old card code (J1, A, …) addressable. */
+export function CardHead({ title, chip, id, level = 2 }: { title: ReactNode; chip?: ReactNode; id?: string; level?: 2 | 3 }) {
+  const H = level === 2 ? "h2" : "h3";
   return (
     <div className="card-head">
-      <h3 className="flex min-w-0 items-center gap-3 text-[17px]!">
-        {no && <span className="label rounded-md border border-line-2 px-1.5 py-0.5 text-accent-ink!">{no}</span>}
-        <span className="min-w-0">{title}</span>
-      </h3>
-      {aside && <div className="flex shrink-0 items-center gap-2">{aside}</div>}
+      <H id={id}>{title}</H>
+      {chip && <div className="flex min-w-0 shrink-0 items-center">{chip}</div>}
     </div>
   );
 }
 
-/** Two-tone editorial heading for sub-pages. */
-export function PageHead({ no, kicker, title, muted, sub, aside }: { no: string; kicker: string; title: string; muted: string; sub: ReactNode; aside?: ReactNode }) {
+/** Sub-page heading: one plain sentence. */
+export function PageHead({ title, sub, aside }: { title: string; sub: ReactNode; aside?: ReactNode }) {
   return (
     <header className="page-head">
-      <p className="chapter-no">
-        <span>{no}</span>
-        {kicker}
-      </p>
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <h1>
-          {title} <span className="muted">{muted}</span>
-        </h1>
+        <h1>{title}</h1>
         {aside}
       </div>
       <p className="sub">{sub}</p>
@@ -223,15 +230,53 @@ export function PageHead({ no, kicker, title, muted, sub, aside }: { no: string;
   );
 }
 
+/** Hairline label/value rows. Under 480px the label stacks above the value and its Copy button. */
+export function Row({ k, children, copy }: { k: string; children: ReactNode; copy?: string | null }) {
+  return (
+    <div>
+      <dt>{k}</dt>
+      <dd className="val">{children}</dd>
+      {copy ? <CopyButton value={copy} /> : <span aria-hidden />}
+    </div>
+  );
+}
+
+/** Renders the structured error envelope in plain words. */
+export function ApiNotice({ error, className = "" }: { error: ApiError; className?: string }) {
+  const notWired = error.code === "NOT_WIRED_YET";
+  return (
+    <div role="status" className={`notice ${notWired ? "" : "is-fail"} ${className}`}>
+      <TriangleAlert aria-hidden />
+      <div className="min-w-0">
+        <p className="text-ink">{error.message}</p>
+        {error.issues && error.issues.length > 0 && (
+          <ul className="mt-1 list-inside list-disc text-ink-2">
+            {error.issues.map((i) => (
+              <li key={`${i.path}-${i.message}`}>
+                {i.path ? `${i.path}: ` : ""}
+                {i.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-1 font-mono text-[12px] text-ink-3">
+          {notWired ? `Not wired yet${error.plannedTask ? ` · ${error.plannedTask}` : ""}` : error.code}
+          {error.endpoint ? ` · ${error.endpoint}` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 const PROOF_TITLE: Record<AltanaProofPublic["code"], string> = {
-  OVER_CAP_REVERT: "Payment over the cap was refused",
-  ALLOWLIST_REVERT: "Call to a contract off the allowlist was refused",
-  SESSION_REVOKED: "Payment refused: the session was revoked",
-  SESSION_EXPIRED: "Payment refused: the session expired",
+  OVER_CAP_REVERT: "A payment over the daily cap was refused",
+  ALLOWLIST_REVERT: "A call to a contract off the allowlist was refused",
+  SESSION_REVOKED: "A payment was refused: the session was revoked",
+  SESSION_EXPIRED: "A payment was refused: the session expired",
   RELAY_ERROR: "The relay returned an error",
 };
 
-/** One technical line: label and value on their own line, wrapping anywhere so long revert strings stay inside the card. */
+/** One technical line: label and value on their own line, wrapping anywhere so long revert strings stay inside. */
 function TechLine({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -245,18 +290,27 @@ function TechLine({ k, children }: { k: string; children: ReactNode }) {
 export function ProofNote({ proof, fresh }: { proof: AltanaProofPublic; fresh?: boolean }) {
   const title = PROOF_TITLE[proof.code];
   return (
-    <div role="status" className="min-w-0 rounded-xl border border-fail/40 bg-fail-tint px-4 py-3 text-[14px] leading-relaxed text-ink">
-      <p className="font-medium text-fail">{title}</p>
-      <p className="mt-1 text-[13px] text-ink-2">
-        Tried {formatToken(proof.attemptedAmount, proof.token)}
-        {proof.headroom !== null && <> with {formatToken(proof.headroom, proof.token)} of headroom left</>}. {proof.label.replace(/^./, (c) => c.toUpperCase())}.
+    <div role="status" className="grid min-w-0 gap-1.5 text-[14px] leading-relaxed">
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip kind={proof.code === "RELAY_ERROR" ? "unknown" : "refused"}>{proof.code === "RELAY_ERROR" ? "Relay error" : "Refused"}</Chip>
+        <span className="font-medium text-ink">{title}</span>
+      </div>
+      <p className="text-ink-2">
+        It tried to pay <span className="amount">{formatToken(proof.attemptedAmount, proof.token)}</span>
+        {proof.headroom !== null && (
+          <>
+            {" "}
+            with <span className="amount">{formatToken(proof.headroom, proof.token)}</span> left under the cap
+          </>
+        )}
+        . {proof.label.replace(/^./, (c) => c.toUpperCase())}.
       </p>
-      <p className="mt-1 text-[12px] text-ink-3">
-        {proof.createdAt.replace("T", " ").slice(0, 19)} UTC · {proof.source === "server" ? "server" : "owner script"}
+      <p className="text-[13px] text-ink-3">
+        {proof.createdAt.replace("T", " ").slice(0, 16)} UTC · recorded by the {proof.source === "server" ? "server" : "owner script"}
         {fresh === false ? " · cached" : ""}
       </p>
-      <details className="mt-2 min-w-0">
-        <summary className="cursor-pointer text-[13px] text-ink-2 underline decoration-line-2 underline-offset-3">{title} · technical details</summary>
+      <details className="min-w-0">
+        <summary className="cursor-pointer text-[13px] text-ink-2 underline decoration-line-2 underline-offset-3">Technical details</summary>
         <dl className="mt-2 grid min-w-0 gap-1.5 font-mono text-[12px]">
           <TechLine k="code">{proof.code}</TechLine>
           <TechLine k="altana">{proof.altanaCode}</TechLine>
