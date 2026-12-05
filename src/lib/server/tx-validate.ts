@@ -14,7 +14,7 @@ import "server-only";
 
 import { parseEventLogs, erc20Abi, type Hex, type Log } from "viem";
 
-import { getCeloPublicClient, verifyAttributionTx, type CeloPublicClient, type VerifyTagResult } from "@/lib/attribution";
+import { getCeloPublicClients, getReceiptWithFallback, verifyAttributionTx, type TxReader, type VerifyTagResult } from "@/lib/attribution";
 import { TOKENS, type TokenSymbol } from "@/lib/celo-config";
 import type { ReceiptEvent } from "@/lib/store";
 
@@ -23,10 +23,11 @@ export interface TxValidationDeps {
   getLogs(hash: Hex): Promise<readonly Pick<Log, "address" | "topics" | "data">[]>;
 }
 
-export function defaultTxValidationDeps(client: CeloPublicClient = getCeloPublicClient()): TxValidationDeps {
+/** Reads go to CELO_RPC_URL first, then the fallback RPCs (see getCeloPublicClients). */
+export function defaultTxValidationDeps(clients: TxReader | readonly TxReader[] = getCeloPublicClients()): TxValidationDeps {
   return {
-    verifyTag: (hash) => verifyAttributionTx(hash, client),
-    getLogs: async (hash) => (await client.getTransactionReceipt({ hash })).logs,
+    verifyTag: (hash) => verifyAttributionTx(hash, clients),
+    getLogs: async (hash) => (await getReceiptWithFallback(hash, clients)).logs,
   };
 }
 

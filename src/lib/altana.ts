@@ -345,7 +345,7 @@ export function defaultAltanaDeps(env: NodeJS.ProcessEnv = process.env, override
   const wallet = env.AGENT_WALLET_ADDRESS?.trim();
   if (!wallet || !isAddress(wallet)) throw new AltanaConfigError("AGENT_WALLET_ADDRESS is not set", ["AGENT_WALLET_ADDRESS"]);
   const client = getCeloPublicClient();
-  const tx = defaultTxValidationDeps(client);
+  const tx = defaultTxValidationDeps();
   return {
     store: getStore(),
     executorFor: (state) => {
