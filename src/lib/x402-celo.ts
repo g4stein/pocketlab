@@ -40,6 +40,7 @@ import type { NextRequest } from "next/server";
 
 import type { ApiErrorCode } from "@/lib/bench-model";
 import { CELO_ATTRIBUTION_TAG, CELO_CAIP2, x402AssetByAddress, X402_ASSETS, type X402AssetConfig } from "@/lib/celo-config";
+import { formatUnits } from "@/lib/format";
 import { markIntent, type PayerContext } from "@/lib/server/payment-intents";
 import { readX402Prices, readX402SellerConfig } from "@/lib/server/x402-env";
 import { getStore } from "@/lib/store";
@@ -107,7 +108,7 @@ export function publicPaymentTerms(amountAtomic: string, payTo: string) {
   };
 }
 
-const formatPrice = (atomic: string) => `${(Number(atomic) / 1e6).toFixed(2)} USD₮/USDC/USA₮`;
+const formatPrice = (atomic: string) => `${formatUnits(atomic, 6)} USD₮/USDC/USA₮`;
 
 /* -------------------------------------------------------------------------- */
 /* Resource servers (lazy, one per route kind + price + payTo)                  */
