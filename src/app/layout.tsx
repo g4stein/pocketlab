@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 
 import { Footer } from "@/components/shell/Footer";
+import { HideOnLab } from "@/components/shell/HideOnLab";
 import { THEME_BOOT_SCRIPT } from "@/components/shell/theme-script";
 import { MainFrame, ThumbNav } from "@/components/shell/ThumbNav";
 import { TopBar } from "@/components/shell/TopBar";
@@ -49,10 +50,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <StatusProvider>
-          <TopBar />
+          <HideOnLab>
+            <TopBar />
+          </HideOnLab>
           <MainFrame>{children}</MainFrame>
-          <Footer />
-          <ThumbNav />
+          <HideOnLab>
+            <Footer />
+            <ThumbNav />
+          </HideOnLab>
         </StatusProvider>
       </body>
     </html>

@@ -31,7 +31,7 @@ export function ThumbNav() {
 export function MainFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   return (
-    <main id="main" className={pathname === "/" ? "" : "has-thumb-nav"}>
+    <main id="main" className={pathname === "/" || pathname.startsWith("/lab/") ? "" : "has-thumb-nav"}>
       {children}
     </main>
   );
