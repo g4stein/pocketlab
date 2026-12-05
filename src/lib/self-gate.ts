@@ -311,20 +311,35 @@ function appendLog(store: Store, entry: Omit<SybilCheckLog, "id" | "at" | "codeR
   return store.update((db) => pushLog(db, entry));
 }
 
-/** Public shape for API responses: nullifiers are never returned in full. */
+/** The public Sybil demo job, signed by PocketLab's own agents (#252 and #254). Its log entries keep their agent ids. */
+export const PUBLIC_DEMO_JOB_ID = "gate-demo";
+
+const redactIds = (s: string) => s.replace(/0x[0-9a-fA-F]{40}/g, "0x…").replace(/#\d+/g, "#…");
+
+/**
+ * Public shape for API responses. Never carries a nullifier (not even a
+ * prefix): it is the same for every agent a person registers, in every app.
+ * Agent ids and addresses are kept only for PocketLab's own demo job; for real
+ * jobs the log says what happened ("same human as an earlier agent") without
+ * saying who.
+ */
 export function toPublicLog(e: SybilCheckLog): SybilLogPublic {
+  const jobId = e.jobId ?? e.caseId ?? null;
+  const reveal = jobId === PUBLIC_DEMO_JOB_ID;
   return {
     id: e.id,
     at: e.at,
     decision: e.decision,
     httpStatus: e.httpStatus ?? (e.decision === "allowed" ? 200 : 403),
-    jobId: e.jobId ?? e.caseId ?? null,
-    agentAddress: e.agentAddress ?? null,
-    selfAgentId: e.selfAgentId ?? null,
-    nullifierPrefix: e.nullifierPrefix ?? (e.humanNullifier ? nullifierPrefix(e.humanNullifier) : null),
-    priorSelfAgentId: e.priorSelfAgentId ?? null,
-    priorAgentAddress: e.priorAgentAddress ?? null,
-    reason: e.reason ?? null,
+    jobId,
+    agentAddress: reveal ? (e.agentAddress ?? null) : null,
+    selfAgentId: reveal ? (e.selfAgentId ?? null) : null,
+    nullifierPrefix: null,
+    sharedHumanWithEarlierAgent: Boolean(e.priorSelfAgentId || e.priorAgentAddress),
+    priorSelfAgentId: reveal ? (e.priorSelfAgentId ?? null) : null,
+    priorAgentAddress: reveal ? (e.priorAgentAddress ?? null) : null,
+    redacted: !reveal,
+    reason: e.reason ? (reveal ? e.reason : redactIds(e.reason)) : null,
     codeRef: e.codeRef,
   };
 }

@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import type { BenchRun } from "@/lib/bench-model";
-import { networkLabel, platformLabel, timecode, truncateMiddle, viewportLabel } from "@/lib/format";
+import { networkLabel, platformLabel, timecode, viewportLabel } from "@/lib/format";
 
 import { CheckoutReplay, type ReplayVariant } from "./CheckoutReplay";
 import { Filmstrip } from "./Filmstrip";
@@ -51,8 +51,8 @@ function Readout({ run, tone, reached, isPreview }: { run: BenchRun; tone: "fail
     ["Target device", `${platformLabel(run.device.platform)} · ${viewportLabel(run.device.viewport)}`],
     ["Target network", networkLabel(run.device.network)],
     ...(run.device.model ? ([["Recorded on", run.device.model]] as [string, string][]) : []),
-    ["Tester agentId", run.tester.selfAgentId ?? (isPreview ? "Preview" : "—")],
-    ["Human nullifier", run.tester.humanNullifier ? truncateMiddle(run.tester.humanNullifier, 6, 4) : isPreview ? "Preview" : "—"],
+    ["Tester", isPreview ? "Preview" : run.tester.verifiedHuman ? "Self-verified human" : "—"],
+    ...(run.tester.sameHumanAsRun01 === null ? [] : ([["Same person as Run #01", run.tester.sameHumanAsRun01 ? "Yes (Self nullifier match)" : "No"]] as [string, string][])),
     ["Clip", `${timecode(run.durationSec)} · ${run.clipUrl ? "screen recording" : run.locked ? "unlisted until the buyer unlocks it" : "scripted replay"}`],
   ];
   return (

@@ -3,7 +3,7 @@ import { HEADERS } from "@selfxyz/agent-sdk";
 import { apiError, badRequest, json } from "@/lib/server/api";
 import { blobConfigured, isOwnBlobClipUrl, saveClip, sha256Hex, verifyRemoteClip } from "@/lib/server/clip-storage";
 import { checkJob, checkPlatform, parseManifest, recordSubmission, type Manifest } from "@/lib/server/submissions";
-import { gateErrorBody, nullifierPrefix, toPublicLog, verifyTesterAgentForJob, type GateResult } from "@/lib/self-gate";
+import { gateErrorBody, toPublicLog, verifyTesterAgentForJob, type GateResult } from "@/lib/self-gate";
 import { getStore } from "@/lib/store";
 import { clipMatchesDeclared, MAX_CLIP_BYTES, type ClipMime } from "@/lib/video";
 
@@ -107,7 +107,7 @@ async function persist(m: Manifest, g: Extract<GateResult, { ok: true }>, clipUr
       ok: true,
       submission: { id: out.submission.id, caseId: out.submission.caseId, runId: out.run.id, kind: out.run.kind, verdict: out.submission.verdict, failure: out.submission.failure ?? null },
       storage,
-      tester: { selfAgentId: g.tester.selfAgentId, nullifierPrefix: nullifierPrefix(g.tester.humanNullifier) },
+      tester: { selfAgentId: g.tester.selfAgentId },
       // Paid automatically through the Altana session (and Textile FX for local tokens) when the buyer accepts.
       payout: { token: m.payoutToken, address: m.payoutAddress, status: "awaiting_buyer_acceptance", trigger: `POST /api/orders/${m.jobId}/accept` },
       gate: toPublicLog(g.log),

@@ -5,11 +5,11 @@ import type { GateLogResponse, GateResponse } from "@/lib/bench-model";
 import { repoBlobUrl, SELF_GATE_REF } from "@/lib/repo-refs";
 import { apiError, badRequest, json } from "@/lib/server/api";
 import { readSybilLimit } from "@/lib/server/self-config";
-import { gateErrorBody, nullifierPrefix, toPublicLog, verifyTesterAgentForJob } from "@/lib/self-gate";
+import { gateErrorBody, PUBLIC_DEMO_JOB_ID, toPublicLog, verifyTesterAgentForJob } from "@/lib/self-gate";
 import { getStore } from "@/lib/store";
 
 /** Demo job for the three-lane gate check. Real jobs are case ids. */
-const DEMO_JOB_ID = "gate-demo";
+const DEMO_JOB_ID = PUBLIC_DEMO_JOB_ID;
 
 const Body = z
   .object({ jobId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional() })
@@ -55,7 +55,6 @@ export async function POST(req: Request) {
     agent: {
       address: r.tester.agentAddress,
       selfAgentId: r.tester.selfAgentId,
-      nullifierPrefix: nullifierPrefix(r.tester.humanNullifier),
       agentCountForHuman: r.tester.agentCountForHuman,
     },
     gate: toPublicLog(r.log),
