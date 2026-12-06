@@ -22,7 +22,7 @@ and fetching the official docs listed in §8. No mainnet transactions were sent.
 | `lucide-react` | 1.84.0 | Icons | |
 | `tsx` | 4.23.15 (dev) | Run TS scripts | |
 | `server-only` | 0.0.1 | Build-time guard for server modules | |
-| `@celo/attribution-tags` | 0.7.0 | ERC-8021 tagging + verification | SKILL.md requires ≥ 0.5.0. |
+| `@celo/attribution-tags` | 0.7.0 | ERC-8021 tagging + verification | The Loops event brief requires ≥ 0.5.0. |
 | `@altananetwork/sdk` | 1.2.0 (build `dd71127`, 2026-11-23) | Smart agentic wallet, session keys, x402 buyer, ERC-8004 | Depends on `porto@0.2.37` (pinned), `ox`, `viem`. |
 | `@selfxyz/agent-sdk` | 0.3.1 | Self Agent ID signing + verification | Uses `ethers@^6` internally. |
 | `ethers` | 6.17.0 | Only for the Self integration | Server-side verifier; browser signing in `src/lib/client/self-tester.ts` only (§6.15). |
@@ -137,7 +137,7 @@ All entries have contract code on 42220. Token metadata was read on-chain.
 
 | Name | Address | Decimals | On-chain symbol / name | Sources |
 |---|---|---|---|---|
-| ERC-8004 Identity Registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | — | — | SKILL.md, Celo 8004 docs, Altana `ERC8004_ADDRESSES` |
+| ERC-8004 Identity Registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | — | — | Loops event brief, Celo 8004 docs, Altana `ERC8004_ADDRESSES` |
 | ERC-8004 Reputation Registry | `0x8004BAa17C55a88189AE136b182e5fdA19dE9b63` | — | — | Celo 8004 docs (mainnet table) |
 | Self Agent Registry | `0xaC3DF9ABf80d0F5c020C06B04Cced27763355944` | — | — | Celo Self docs, Self SDK `NETWORKS.mainnet`, Loops page |
 | Textile LimitOrderReactor | `0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3` | — | — | Loops track page, Textile docs |
@@ -207,7 +207,7 @@ Rules this implies:
 
 ## 5. Mandatory evidence per track
 
-Sources: Loops track pages (requirements blocks, fetched from loops.house/agents-open-for-business), the SKILL.md submission fields, and the Loops FAQ.
+Sources: Loops track pages (requirements blocks, fetched from loops.house/agents-open-for-business), the Loops submission fields, and the Loops FAQ.
 
 ### All entries
 - [ ] Every counted tx is on **Celo mainnet** and carries `celo_66e4368ef8c6`. Check the **first** tx with `verifyTx` before sending more.
@@ -268,14 +268,14 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 ## 7. Pre-mainnet checklist (closed)
 All items were done before the 2026-12-03 production round trip (see the README receipts):
 - [x] Agent wallet funded with CELO and USD₮ for relay fees.
-- [x] Grant sent. Altana does not tag `grantSession` (see `docs/altana-review.md`); session `execute` txs carry `altana,celo_66e4368ef8c6` with `sender` = our wallet.
+- [x] Grant sent. Altana does not tag `grantSession` (admin actions are untagged, see §4); session `execute` txs carry `altana,celo_66e4368ef8c6` with `sender` = our wallet.
 - [x] The relay's Celo Orchestrator matches `ORCHESTRATOR_ADDRESSES.celo` (§4.4).
 - [x] x402.celo.org API key in use (`/api/system/status` reports `x402.configured: true`). Registering the PayTo on Loops is done on the Loops submission page, not in this repo.
 
 ---
 
 ## 8. Sources
-- `.kiro/skills/loops-agents-open-for-business/SKILL.md` (v0.6.0)
+- Loops event brief for agents-open-for-business (v0.6.0)
 - Loops House event page: https://www.loops.house/agents-open-for-business (track requirements, token table, FAQ)
 - Celo x402 facilitator skill: https://x402.celo.org/skill.md
 - Celo docs: https://docs.celo.org/build/agents/x402, `/attribution-tags`, `/self-agent-id`, `/8004`
@@ -385,4 +385,4 @@ Registry reads: `sameHuman(252, 254) = true`, equal nullifiers, `getAgentCountFo
 
 Its earlier x402 / payout / revoke-demo txs are credited to `0xA52e`, not to the entry's wallet. Do not list them as entry traction.
 
-**Altana product review draft:** `docs/altana-review.md`. It covers two findings: `grantSession` and the automatic ERC-8004 registration ignore `appCode`; and `quoteGrantSession` returns `complete: true` while the relay still answers `eoa not delegated`. It is not posted yet.
+**Altana SDK findings (for a product review):** `grantSession` and the automatic ERC-8004 registration ignore `appCode`; and `quoteGrantSession` returns `complete: true` while the relay still answers `eoa not delegated`. It is not posted yet.
