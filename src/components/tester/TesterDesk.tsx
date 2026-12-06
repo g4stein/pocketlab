@@ -16,13 +16,14 @@ import { useCases } from "@/lib/client/use-cases";
 import { detectDevice, type DetectedDevice } from "@/lib/client/device";
 import { formatToken, isAddress, platformLabel, timecode } from "@/lib/format";
 import { isRipioToken } from "@/lib/ripio";
-import { PRACTICE_LABEL, switchNeedsConfirm, testerDeskView } from "@/lib/tester-desk";
+import { clipReadErrorMessage, isUnreadableFileError, PRACTICE_LABEL, switchNeedsConfirm, testerDeskView } from "@/lib/tester-desk";
 import { CLIP_EXT, MAX_CLIP_BYTES, MAX_MULTIPART_BYTES_ON_VERCEL, type ClipMime } from "@/lib/video";
 
-async function sha256Hex(file: File): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
 
 const MAX_CLIP_MB = MAX_CLIP_BYTES / 1024 / 1024;
 const PAYOUT_TOKENS: TokenSymbol[] = ["USDT", ...PAYOUT_LOCAL_TOKENS];
@@ -102,7 +103,9 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         ? `This job needs ${platformLabel(bounty.device.platform)}; you are on ${platformLabel(device.platform ?? "any")}.`
         : null;
 
-  const [clip, setClip] = useState<{ url: string; name: string; size: number; file: File } | null>(null);
+  /** `file` is an in-memory copy read right after the pick, `sha256` its hash. */
+  const [clip, setClip] = useState<{ url: string; name: string; size: number; file: File; sha256: string } | null>(null);
+  const [reading, setReading] = useState(false);
   const [clipError, setClipError] = useState<string | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<"bug" | "pass">("bug");
@@ -125,7 +128,9 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
     [],
   );
 
-  function onFile(file: File | undefined) {
+  const pickSeq = useRef(0);
+  async function onFile(file: File | undefined) {
+    const seq = ++pickSeq.current;
     setSlip(null);
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = null;
@@ -141,9 +146,27 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
       return setClipError(`The clip is over ${MAX_CLIP_MB} MB. Trim it to the task.`);
     }
     setClipError(null);
-    const url = URL.createObjectURL(file);
+    setClip(null);
+    setReading(true);
+    let copy: File;
+    let sha256: string;
+    try {
+      // Read now, while the picker's permission is fresh; everything later uses this copy.
+      const bytes = await file.arrayBuffer();
+      sha256 = await sha256Hex(bytes);
+      copy = new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
+    } catch (err) {
+      if (seq === pickSeq.current) {
+        setReading(false);
+        setClipError(clipReadErrorMessage(err));
+      }
+      return;
+    }
+    if (seq !== pickSeq.current) return;
+    setReading(false);
+    const url = URL.createObjectURL(copy);
     urlRef.current = url;
-    setClip({ url, name: file.name, size: file.size, file });
+    setClip({ url, name: copy.name, size: copy.size, file: copy, sha256 });
     onDirty(true);
   }
 
@@ -161,6 +184,7 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
   const addressOk = isAddress(payoutAddress);
   const canSubmit =
     Boolean(clip) &&
+    !reading &&
     (outcome === "pass" || (failLabel.trim().length > 0 && markLocked)) &&
     (isPreview || (addressOk && identity.verified && duration !== null && Boolean(device) && !deviceProblem));
 
@@ -183,8 +207,7 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
     const agent = identity.agent;
     setSlip(null);
     try {
-      setBusy("Hashing the recording…");
-      const clipSha256 = await sha256Hex(clip.file);
+      const clipSha256 = clip.sha256;
       const mime = clip.file.type as ClipMime;
       const manifest = {
         v: 1,
@@ -251,7 +274,10 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         });
       } else setSlip({ kind: "error", error: toApiError(res.status, body) });
     } catch (err) {
-      setSlip({ kind: "error", error: { ok: false, code: "INTERNAL", message: err instanceof Error ? err.message : String(err) } });
+      if (isUnreadableFileError(err)) {
+        setClip(null);
+        setClipError(clipReadErrorMessage(err));
+      } else setSlip({ kind: "error", error: { ok: false, code: "INTERNAL", message: err instanceof Error ? err.message.split("\n")[0].slice(0, 300) : String(err) } });
     } finally {
       setBusy(null);
     }
@@ -274,7 +300,9 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
 
   const reason = busy
     ? busy
-    : !clip
+    : reading
+      ? "Reading the video…"
+      : !clip
       ? "Add a recording to continue."
       : !isPreview && duration === null
         ? "Reading the clip length…"
@@ -299,7 +327,11 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         <CardHead title={<><span className="mr-2 text-ink-3">3</span>Recording</>} />
         <div className="card-body gap-5!">
           <label className="relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-[8px] border border-dashed border-line-2 bg-well p-5 text-center transition-colors hover:bg-bg-2">
-            <input type="file" accept="video/mp4,video/webm" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
+            <input type="file" accept="video/mp4,video/webm" className="sr-only" onChange={(e) => {
+                void onFile(e.target.files?.[0]);
+                // Lets the tester pick the same file again after an error.
+                e.currentTarget.value = "";
+              }} />
             {clip ? (
               <>
                 <video
@@ -339,7 +371,7 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
                 <span aria-hidden className="grid h-12 w-12 place-items-center rounded-full border border-line-2 text-ink">
                   <Upload size={20} />
                 </span>
-                <span className="text-[17px] font-medium">Add your screen recording</span>
+                <span className="text-[17px] font-medium" aria-live="polite">{reading ? "Reading the video…" : "Add your screen recording"}</span>
                 <span className="text-[13px] text-ink-2">MP4 or WebM, up to {MAX_CLIP_MB} MB. It uploads only when you submit.</span>
               </>
             )}

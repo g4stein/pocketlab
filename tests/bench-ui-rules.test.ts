@@ -185,3 +185,23 @@ describe("testerDeskView", () => {
     assert.equal(switchNeedsConfirm(false, false), false);
   });
 });
+
+describe("tester clip that Android stopped letting the page read", () => {
+  it("recognises Chrome's NotReadableError and gives a fix the tester can act on", async () => {
+    const { clipReadErrorMessage, isUnreadableFileError } = await import("@/lib/tester-desk");
+    const chrome = new DOMException("The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.", "NotReadableError");
+    assert.equal(isUnreadableFileError(chrome), true);
+    assert.equal(isUnreadableFileError(new DOMException("gone", "NotFoundError")), true);
+    assert.equal(isUnreadableFileError(new TypeError("Failed to fetch")), false);
+    assert.match(clipReadErrorMessage(chrome), /Pick the recording again/);
+    assert.ok(!/permission problems/.test(clipReadErrorMessage(chrome)), "never shows Chrome's raw text");
+  });
+
+  it("the tester page reads the clip once at pick time and uploads that copy", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("src/components/tester/TesterDesk.tsx", "utf8");
+    assert.match(src, /await file\.arrayBuffer\(\)/);
+    assert.match(src, /const clipSha256 = clip\.sha256;/);
+    assert.ok(!/sha256Hex\(clip\.file\)/.test(src), "no second read of the picked file at submit time");
+  });
+});
