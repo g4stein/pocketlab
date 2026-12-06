@@ -11,7 +11,7 @@ import { isTeamAddress } from "@/lib/celo-config";
 import type { useCases } from "@/lib/client/use-cases";
 import { useNow } from "@/lib/client/use-clock";
 import { formatToken, txUrl } from "@/lib/format";
-import { ORIGIN_TEXT, publicLedger, releaseVerdict, type VerdictOutcome } from "@/lib/release-verdict";
+import { featuredCase, ORIGIN_TEXT, publicLedger, releaseVerdict, type VerdictOutcome } from "@/lib/release-verdict";
 
 const OUTCOME_SHORT: Record<VerdictOutcome, string> = { FIXED: "Fixed", PASS: "Passed", BLOCKED: "Blocked", NO_RESULT: "No result" };
 
@@ -26,7 +26,7 @@ export function ReleaseVerdictCard({ cases, loading, error, refresh, readAt, cli
   const now = useNow();
   const funded = useMemo(() => cases.filter((c) => c.source === "store" && c.fundedOnchain), [cases]);
   const [pick, setPick] = useState<string | null>(null);
-  const c = funded.find((x) => x.id === pick) ?? funded[0] ?? null;
+  const c = funded.find((x) => x.id === pick) ?? featuredCase(funded) ?? null;
   const v = c ? releaseVerdict(c) : null;
   const incomplete = v ? v.missing.length : 0;
   const order = c?.receipts.find((r) => r.kind === "x402_payment_received" && r.txHash) ?? null;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { BenchCase, BenchReceiptLine, BenchRun, ReceiptKind } from "@/lib/bench-model";
-import { fundingOrigin, publicLedger, releaseVerdict } from "@/lib/release-verdict";
+import { featuredCase, fundingOrigin, publicLedger, releaseVerdict } from "@/lib/release-verdict";
 import { ReceiptEventSchema } from "@/lib/store";
 
 const TEAM_BUYER = "0x234dd71B775F8072cE5437879CB6ed1b83245c4a";
@@ -212,7 +212,8 @@ describe("releaseVerdict", () => {
   it("origin: team only with a team buyer and team payees; outside otherwise; unknown when an address is missing", () => {
     assert.equal(releaseVerdict(benchCase()).origin, "team");
     assert.equal(releaseVerdict(benchCase({ requesterAgentAddress: OUTSIDE })).origin, "outside");
-    assert.equal(releaseVerdict(benchCase({ receipts: [line("x402_payment_received", "RUN #01", 1), line("payout_transfer", "RUN #01", 3, { to: OUTSIDE })] })).origin, "outside");
+    // A team wallet paid, an outside tester was paid: team-funded, never "outside" (that would read as traction).
+    assert.equal(releaseVerdict(benchCase({ receipts: [line("x402_payment_received", "RUN #01", 1), line("payout_transfer", "RUN #01", 3, { to: OUTSIDE })] })).origin, "team_funded");
     assert.equal(releaseVerdict(benchCase({ requesterAgentAddress: null })).origin, "unknown");
     assert.equal(releaseVerdict(benchCase({ receipts: [line("x402_payment_received", "RUN #01", 1), line("payout_transfer", "RUN #01", 3, { to: null })] })).origin, "unknown");
     assert.equal(fundingOrigin(undefined, []), "unknown");
@@ -241,5 +242,34 @@ describe("ReceiptKind", () => {
     const storeKinds = [...ReceiptEventSchema.shape.kind.options].sort();
     const clientKinds: ReceiptKind[] = ["buy_call", "x402_payment_received", "x402_unlock_received", "x402_payment_sent", "payout_transfer", "textile_swap", "erc8004_register", "altana_wallet_created", "altana_session_granted", "altana_session_revoked", "altana_execute"];
     assert.deepEqual([...clientKinds].sort(), storeKinds);
+  });
+});
+
+describe("featuredCase (home hero, bench and /verify open on it)", () => {
+  const waiting = () =>
+    benchCase({
+      id: "case_new",
+      status: "submitted",
+      createdAt: "2026-12-06T15:00:00Z",
+      before: run({ verdict: "fail", failure: { atSec: 42, label: "hidden" }, passAtSec: null, durationSec: 42 }),
+      receipts: [line("x402_payment_received", "RUN #01", 7)],
+    });
+
+  it("a newer case still waiting for its buyer never replaces a complete proof", () => {
+    const complete = { ...fixed(), createdAt: "2026-12-03T00:00:00Z" };
+    assert.equal(featuredCase([waiting(), complete])?.id, complete.id);
+  });
+
+  it("with equal evidence the newest wins; nothing funded means nothing featured", () => {
+    const a = benchCase({ id: "a", createdAt: "2026-12-01T00:00:00Z" });
+    const b = benchCase({ id: "b", createdAt: "2026-12-02T00:00:00Z" });
+    assert.equal(featuredCase([a, b])?.id, "b");
+    assert.equal(featuredCase([benchCase({ fundedOnchain: false })]), null);
+  });
+
+  it("the waiting case stays listed and labelled team-funded when a team wallet paid", () => {
+    const rows = publicLedger([waiting()]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].origin, "team");
   });
 });

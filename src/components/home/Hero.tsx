@@ -12,12 +12,10 @@ import { benchStory } from "@/lib/bench-story";
 import { useNow } from "@/lib/client/use-clock";
 import { formatUnits } from "@/lib/format";
 import { CALIBRATION_PREVIEW } from "@/lib/preview-fixture";
+import { featuredCase } from "@/lib/release-verdict";
 
-/** The latest funded case with a recorded run, else any funded case. */
-export function latestFunded(cases: BenchCase[]): BenchCase | null {
-  const funded = cases.filter((c) => c.source === "store" && c.fundedOnchain);
-  return funded.find((c) => c.before?.verdict) ?? funded[0] ?? null;
-}
+/** The funded case with the most on-chain evidence (see featuredCase). */
+export const latestFunded = featuredCase;
 
 function HeroSlate({ cases, loading, readAt }: { cases: BenchCase[]; loading: boolean; readAt: number | null }) {
   const now = useNow();
@@ -41,6 +39,7 @@ function HeroSlate({ cases, loading, readAt }: { cases: BenchCase[]; loading: bo
     );
   }
   const story = benchStory(live);
+  const others = cases.filter((c) => c.source === "store" && c.fundedOnchain && c.id !== live.id).length;
   const useAfter = Boolean(live.after?.verdict);
   const run = useAfter ? live.after : live.before;
   const label = useAfter ? "RUN #02" : "RUN #01";
@@ -48,16 +47,16 @@ function HeroSlate({ cases, loading, readAt }: { cases: BenchCase[]; loading: bo
   return (
     <figure className="grid gap-2">
       <div className="card overflow-hidden">
-        <Slate run={run} name={runName(run?.label)} story={useAfter ? story.run2 : story.run1} isSample={false} className="rounded-none! border-0! bg-card!" />
+        <Slate run={run} name={runName(run?.label)} story={useAfter ? story.run2 : story.run1} isSample={false} animate className="rounded-none! border-0! bg-card!" />
         <EvidenceFoot hash={order?.txHash ?? null} checked={readAt ? when(now, readAt) : null}>
           {order?.txHash ? <span>Order paid on Celo</span> : null}
         </EvidenceFoot>
       </div>
       <figcaption className="text-[13px] text-ink-2">
-        Latest paid test: <span className="text-ink">{live.title}</span>
+        {others > 0 ? "Most complete paid test" : "Latest paid test"}: <span className="text-ink">{live.title}</span>
         {live.title.endsWith("…") ? " " : ". "}
         <Link href="/#bench" className="link">
-          Open it on the bench
+          {others > 0 ? `Open it and ${others} other paid test${others === 1 ? "" : "s"} on the bench` : "Open it on the bench"}
         </Link>
       </figcaption>
     </figure>

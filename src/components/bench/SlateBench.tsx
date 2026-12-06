@@ -76,6 +76,8 @@ export function SlateBench({ benchCase }: { benchCase: BenchCase }) {
         onSeek={playable ? seek : undefined}
         travel={travel}
         clipFailed={Boolean(failed[side])}
+        // Locked public runs have no clip to play: replay their timeline instead.
+        animate={!playable && !isSample}
         className={className}
       />
     );
