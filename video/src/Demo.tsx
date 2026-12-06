@@ -1,6 +1,6 @@
 import { Audio } from "@remotion/media";
 import type { ReactNode } from "react";
-import { AbsoluteFill, Easing, interpolate, Sequence, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Easing, getInputProps, interpolate, Sequence, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 
 import { Icon } from "./Icon";
 import { Phone, type Screen } from "./Phone";
@@ -533,6 +533,7 @@ function TopBar() {
 /** Karaoke captions: the current phrase, spoken words lit. */
 function Captions() {
   const f = useCurrentFrame();
+  if ((getInputProps() as { stills?: boolean }).stills) return null;
   const { fps } = useVideoConfig();
   const sc = SCENES.find((s) => f >= s.from && f < s.from + s.dur);
   if (!sc) return null;
