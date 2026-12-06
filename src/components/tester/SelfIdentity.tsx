@@ -121,6 +121,11 @@ export function SelfIdentity({ payoutAddress, onPayoutAddress, onChange }: { pay
   }
 
   function startOver() {
+    // The key is the only credential for this Self-registered tester ID: never drop it on one tap.
+    const sure = window.confirm(
+      "Start over deletes your tester key from this browser. Without a backup you lose this Self-verified tester ID and must register a new one. Did you back up your key?",
+    );
+    if (!sure) return;
     forgetAgent();
     setAgent(null);
     setAgentId(null);

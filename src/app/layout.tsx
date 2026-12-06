@@ -7,6 +7,7 @@ import { THEME_BOOT_SCRIPT } from "@/components/shell/theme-script";
 import { MainFrame, ThumbNav } from "@/components/shell/ThumbNav";
 import { TopBar } from "@/components/shell/TopBar";
 import { StatusProvider } from "@/components/status/StatusProvider";
+import { publicBaseUrl } from "@/lib/server/public-url";
 
 import "./globals.css";
 
@@ -30,10 +31,15 @@ const archivo = Archivo({
   display: "swap",
 });
 
+const DESCRIPTION =
+  "Paid mobile QA on Celo: you or your agent pay a few cents over x402, a Self-verified person runs one task on a real phone and marks the second it breaks, and the fix is retested by the same person.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(publicBaseUrl()),
   title: { default: "PocketLab · A real person tests your release on a real phone", template: "%s · PocketLab" },
-  description:
-    "Paid mobile QA on Celo: you or your agent pay a few cents over x402, a Self-verified person runs one task on a real phone and marks the second it breaks, and the fix is retested by the same person.",
+  description: DESCRIPTION,
+  openGraph: { type: "website", siteName: "PocketLab", title: "PocketLab · A real person tests your release on a real phone", description: DESCRIPTION },
+  twitter: { card: "summary_large_image", title: "PocketLab · A real person tests your release on a real phone", description: DESCRIPTION },
 };
 
 export const viewport: Viewport = {

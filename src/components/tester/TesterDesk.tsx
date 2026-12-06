@@ -161,7 +161,7 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
   const addressOk = isAddress(payoutAddress);
   const canSubmit =
     Boolean(clip) &&
-    (outcome === "pass" || failLabel.trim().length > 0) &&
+    (outcome === "pass" || (failLabel.trim().length > 0 && markLocked)) &&
     (isPreview || (addressOk && identity.verified && duration !== null && Boolean(device) && !deviceProblem));
 
   async function submit() {
@@ -278,8 +278,10 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
       ? "Add a recording to continue."
       : !isPreview && duration === null
         ? "Reading the clip length…"
-        : outcome === "bug" && !failLabel.trim()
-          ? "Describe what broke."
+        : outcome === "bug" && !markLocked
+          ? "Mark the second it broke: drag the playhead, or type the exact second."
+          : outcome === "bug" && !failLabel.trim()
+            ? "Describe what broke."
           : !addressOk && !isPreview
             ? "Add a valid payout address."
             : !isPreview && !identity.verified

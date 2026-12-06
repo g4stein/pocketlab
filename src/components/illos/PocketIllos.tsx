@@ -199,7 +199,7 @@ export function HeroBenchIllo() {
 /* Guardrails: spend cap bars, allowlist block, guarded revoke switch          */
 /* -------------------------------------------------------------------------- */
 export function GuardrailIllo() {
-  const iso = makeIso(150, 40, 14);
+  const iso = makeIso(WIDE_OX_D10, 40, 14);
   const bars = [1.0, 1.6, 2.2, 2.8, 3.6];
   return (
     <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">
@@ -240,8 +240,14 @@ export function GuardrailIllo() {
 /* -------------------------------------------------------------------------- */
 /* Role panels                                                                 */
 /* -------------------------------------------------------------------------- */
+/**
+ * Origins that centre a 20-unit-wide plate (depth 12 or 10) in the 460 px
+ * viewBox, so the narrow-container zoom in globals.css never cuts its corners.
+ */
+const WIDE_OX_D12 = 181;
+const WIDE_OX_D10 = 169;
 export function BuyerIllo() {
-  const iso = makeIso(150, 40, 14);
+  const iso = makeIso(WIDE_OX_D12, 40, 14);
   const agentTop = iso.p(4.5, 4.5, 2.6);
   const coin = iso.p(13.6, 9.6, 0.6);
   return (
@@ -263,9 +269,10 @@ export function BuyerIllo() {
 }
 
 export function TesterIllo() {
-  const iso = makeIso(150, 40, 14);
+  const iso = makeIso(WIDE_OX_D12, 40, 14);
   const top = iso.p(8, 6.4, 8.8);
   const rec = iso.p(6.6, 6.4, 7.6);
+  const mark = iso.p(14.6, 7.6, 1.2);
   return (
     <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">
       <Plate iso={iso} w={20} d={12} />
@@ -274,14 +281,13 @@ export function TesterIllo() {
       <g className="a a-up">
         <path d={`M${top[0]},${top[1] - 6} l-9,10 h6 v12 h6 v-12 h6 z`} className="il-accent il-face" />
       </g>
-      <Box iso={iso} x={13} y={6} z={0} w={3.2} d={3.2} h={0.6} />
-      <Coin iso={iso} x={14.6} y={7.6} z={0.6} className="a a-pop" style={delay(1)} />
+      <Badge at={[mark[0], mark[1]]} tone="alert" text="MARKED" className="a a-pop" style={delay(1)} />
     </svg>
   );
 }
 
 export function AuditIllo() {
-  const iso = makeIso(150, 40, 14);
+  const iso = makeIso(WIDE_OX_D12, 40, 14);
   const check = iso.p(12, 5, 5.2);
   return (
     <svg viewBox="0 0 460 280" aria-hidden className="illo-wide">

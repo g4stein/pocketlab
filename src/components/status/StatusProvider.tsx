@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { StatusResponse, SystemStatus } from "@/lib/bench-model";
 import { callApi } from "@/lib/client/api";
@@ -34,9 +34,13 @@ export function StatusProvider({ children }: { children: ReactNode }) {
     };
   }, [version]);
 
-  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const refresh = useCallback(() => {
+    setState((s) => ({ ...s, loading: true }));
+    setVersion((v) => v + 1);
+  }, []);
+  const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
 
-  return <StatusContext.Provider value={{ ...state, refresh }}>{children}</StatusContext.Provider>;
+  return <StatusContext.Provider value={value}>{children}</StatusContext.Provider>;
 }
 
 export const useSystemStatus = () => useContext(StatusContext);

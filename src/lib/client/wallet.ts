@@ -86,13 +86,20 @@ export function useInjectedWallet() {
     const p = provider();
     if (!p || state.status !== "connected") return;
     setError(null);
+    const failed = (err: unknown) =>
+      setError(isUserRejection(err) ? "You declined the network switch in your wallet." : err instanceof Error ? err.message.split("\n")[0].slice(0, 200) : "Could not switch to Celo");
     try {
       await walletClient(state.address).switchChain({ id: celo.id });
-    } catch {
-      try {
-        await walletClient(state.address).addChain({ chain: celo });
-      } catch (err) {
-        setError(isUserRejection(err) ? "You declined the network switch in your wallet." : err instanceof Error ? err.message : "Could not switch to Celo");
+    } catch (switchErr) {
+      // Add Celo only when the wallet does not know it (EIP-3085 / 4902); a declined switch is not asked twice.
+      if (!isUnknownChain(switchErr)) {
+        failed(switchErr);
+      } else {
+        try {
+          await walletClient(state.address).addChain({ chain: celo });
+        } catch (err) {
+          failed(err);
+        }
       }
     }
     await read(false);
@@ -106,6 +113,16 @@ export function isUserRejection(err: unknown): boolean {
   for (let e = err, i = 0; e && typeof e === "object" && i < 6; e = (e as { cause?: unknown }).cause, i++) {
     const x = e as { code?: unknown; name?: unknown; message?: unknown };
     if (x.code === 4001 || x.name === "UserRejectedRequestError" || (typeof x.message === "string" && /user (rejected|denied)/i.test(x.message))) return true;
+  }
+  return false;
+}
+
+/** True when the wallet does not know the chain yet (EIP-1193 code 4902), anywhere in the error's cause chain. */
+function isUnknownChain(err: unknown): boolean {
+  if (isUserRejection(err)) return false;
+  for (let e = err, i = 0; e && typeof e === "object" && i < 6; e = (e as { cause?: unknown }).cause, i++) {
+    const x = e as { code?: unknown; name?: unknown; message?: unknown };
+    if (x.code === 4902 || x.name === "SwitchChainError" || (typeof x.message === "string" && /unrecognized chain|unknown chain|chain .*not (been )?added/i.test(x.message))) return true;
   }
   return false;
 }
