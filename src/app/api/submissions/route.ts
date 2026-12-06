@@ -2,7 +2,7 @@ import { HEADERS } from "@selfxyz/agent-sdk";
 
 import { apiError, badRequest, json } from "@/lib/server/api";
 import { blobConfigured, clipStorageMode, isOwnBlobClipUrl, saveClip, sha256Hex, verifyRemoteClip, type ClipStorageMode } from "@/lib/server/clip-storage";
-import { checkJob, checkPlatform, parseManifest, recordSubmission, type Manifest } from "@/lib/server/submissions";
+import { checkJob, checkPayoutToken, checkPlatform, findRepeatSubmission, parseManifest, recordSubmission, type Manifest } from "@/lib/server/submissions";
 import { gateErrorBody, toPublicLog, verifyTesterAgentForJob, type GateResult } from "@/lib/self-gate";
 import { getStore } from "@/lib/store";
 import { clipMatchesDeclared, MAX_CLIP_BYTES, type ClipMime } from "@/lib/video";
@@ -45,9 +45,16 @@ export async function POST(req: Request) {
 async function gate(req: Request, manifest: Manifest, signedBody: string): Promise<Response | Extract<GateResult, { ok: true }>> {
   const db = await getStore().read();
   const job = checkJob(db, manifest.jobId);
-  if (!job.ok) return apiError(job.status, { code: job.status === 404 ? "NOT_FOUND" : "CONFLICT", message: job.message });
+  if (!job.ok) {
+    // The same clip again (second tap, or a retry after a lost response): show the stored receipt, store nothing.
+    const repeat = job.status === 409 ? findRepeatSubmission(db, manifest) : null;
+    if (repeat) return repeatResponse(repeat);
+    return apiError(job.status, { code: job.status === 404 ? "NOT_FOUND" : "CONFLICT", message: job.message });
+  }
   const platform = checkPlatform(db, manifest);
   if (!platform.ok) return badRequest(platform.message);
+  const payout = checkPayoutToken(db, manifest);
+  if (!payout.ok) return badRequest(payout.message);
   const r = await verifyTesterAgentForJob(req, manifest.jobId, job.isRetest, { signedBody });
   return r.ok ? r : json(gateErrorBody(r), r.status);
 }
@@ -105,8 +112,24 @@ async function jsonManifest(req: Request) {
   return persist(m, g, m.clipUrl, clipStorageMode());
 }
 
+function repeatResponse({ submission, run }: NonNullable<ReturnType<typeof findRepeatSubmission>>) {
+  return json({
+    ok: true,
+    alreadySubmitted: true,
+    submission: { id: submission.id, caseId: submission.caseId, runId: run.id, kind: run.kind, verdict: submission.verdict, failure: submission.failure ?? null },
+    tester: { selfAgentId: run.selfAgentId },
+    payout: { token: run.payoutToken, address: run.payoutAddress, status: "awaiting_buyer_acceptance" },
+  });
+}
+
 async function persist(m: Manifest, g: Extract<GateResult, { ok: true }>, clipUrl: string, storage: ClipStorageMode) {
-  const out = await getStore().update((db) => recordSubmission(db, m, g.tester, clipUrl, storage));
+  let repeat: ReturnType<typeof findRepeatSubmission> = null;
+  const out = await getStore().update((db) => {
+    // Two copies of one submit racing: the second finds the first inside the same atomic update.
+    repeat = findRepeatSubmission(db, m);
+    return repeat ? ({ conflict: "repeat" } as const) : recordSubmission(db, m, g.tester, clipUrl, storage);
+  });
+  if (repeat) return repeatResponse(repeat);
   if ("conflict" in out) return apiError(409, { code: "CONFLICT", message: out.conflict });
   return json(
     {

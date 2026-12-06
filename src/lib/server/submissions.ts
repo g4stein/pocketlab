@@ -9,6 +9,7 @@ import "server-only";
 
 import { z } from "zod";
 
+import { closedJobMessage, LOCAL_PAYOUT_TOO_SMALL, localPayoutAllowed } from "@/lib/payout-rules";
 import type { VerifiedTester } from "@/lib/self-gate";
 import { newId, nowIso, PayoutTokenSchema, type Database, type Submission, type TestRun } from "@/lib/store";
 import { CLIP_MIMES, MAX_CLIP_BYTES, type ClipMime } from "@/lib/video";
@@ -65,8 +66,29 @@ export type JobCheck = { ok: true; isRetest: boolean } | { ok: false; status: 40
 export function checkJob(db: Database, jobId: string): JobCheck {
   const c = db.cases.find((x) => x.id === jobId);
   if (!c) return { ok: false, status: 404, message: `Case ${jobId} not found` };
-  if (c.status !== "open" && c.status !== "claimed") return { ok: false, status: 409, message: `Case ${jobId} is ${c.status}, not open for submissions` };
+  if (c.status !== "open" && c.status !== "claimed") return { ok: false, status: 409, message: closedJobMessage(c.status) };
   return { ok: true, isRetest: Boolean(c.retestOfCaseId) };
+}
+
+/**
+ * A repeat of a submission that already landed: same job, same clip (signed
+ * SHA-256). Covers a second tap on Submit and a retry after the first response
+ * was lost (the tester's connection dropped). Answering with the stored
+ * submission lets the tester see their receipt instead of a "job closed" error.
+ * Matching the hash needs the clip itself, so this tells a stranger nothing.
+ */
+export function findRepeatSubmission(db: Database, m: Pick<Manifest, "jobId" | "clipSha256">): { submission: Submission; run: TestRun } | null {
+  const sub = db.submissions.find((s) => s.caseId === m.jobId && s.clipSha256 === m.clipSha256);
+  const run = sub ? db.runs.find((r) => r.id === sub.runId) : undefined;
+  return sub && run ? { submission: sub, run } : null;
+}
+
+/** Local-currency payouts need a reward of at least 1 USD₮ (Textile FX minimum); checked before any upload is stored. */
+export function checkPayoutToken(db: Database, m: Pick<Manifest, "jobId" | "payoutToken">): { ok: true } | { ok: false; message: string } {
+  if (m.payoutToken === "USDT") return { ok: true };
+  const c = db.cases.find((x) => x.id === m.jobId);
+  if (!c || localPayoutAllowed(c.rewardUsdt)) return { ok: true };
+  return { ok: false, message: LOCAL_PAYOUT_TOO_SMALL };
 }
 
 /**
@@ -99,7 +121,7 @@ export function recordSubmission(
   // Re-checked inside the atomic store update: two testers whose uploads passed
   // checkJob at the same time cannot both land on one order, and a late upload
   // cannot reopen an order that was already accepted or paid.
-  if (c.status !== "open" && c.status !== "claimed") return { conflict: `Case ${c.id} is ${c.status}: another recording was already submitted` };
+  if (c.status !== "open" && c.status !== "claimed") return { conflict: closedJobMessage(c.status) };
   if (db.payouts.some((p) => p.caseId === c.id)) return { conflict: `Case ${c.id} already has an accepted recording` };
   const kind: TestRun["kind"] = c.retestOfCaseId ? "retest" : "first_attempt";
   const already = db.runs.find((r) => r.caseId === c.id && r.humanNullifier === tester.humanNullifier && r.status !== "rejected" && r.status !== "expired");

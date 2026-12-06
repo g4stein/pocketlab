@@ -34,7 +34,7 @@ describe("competing submissions on one order", () => {
     const a = recordSubmission(db, manifest(c.id), tester(1), "https://x.public.blob.vercel-storage.com/a.mp4");
     assert.ok(!("conflict" in a));
     const b = recordSubmission(db, manifest(c.id), tester(2), "https://x.public.blob.vercel-storage.com/b.mp4");
-    assert.ok("conflict" in b && /already submitted/.test(b.conflict));
+    assert.ok("conflict" in b && /already has a recording/.test(b.conflict));
     assert.equal(db.submissions.length, 1);
   });
 

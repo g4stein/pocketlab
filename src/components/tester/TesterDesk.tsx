@@ -16,7 +16,9 @@ import { useCases } from "@/lib/client/use-cases";
 import { detectDevice, type DetectedDevice } from "@/lib/client/device";
 import { formatToken, isAddress, platformLabel, timecode } from "@/lib/format";
 import { isRipioToken } from "@/lib/ripio";
-import { clipReadErrorMessage, isUnreadableFileError, PRACTICE_LABEL, switchNeedsConfirm, testerDeskView } from "@/lib/tester-desk";
+import { clipReadErrorMessage, isUnreadableFileError, markAtClipEnd, PRACTICE_LABEL, switchNeedsConfirm, testerDeskView, verdictLine } from "@/lib/tester-desk";
+import { localPayoutAllowed } from "@/lib/payout-rules";
+import { loadReceipts, receiptForJob, saveReceipt, type TesterReceipt } from "@/lib/client/tester-receipts";
 import { CLIP_EXT, MAX_CLIP_BYTES, MAX_MULTIPART_BYTES_ON_VERCEL, type ClipMime } from "@/lib/video";
 
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
@@ -42,7 +44,7 @@ function QuoteView({ q }: { q: TextileQuoteResponse }) {
   if (q.status !== "preview" || !q.buyAmount) {
     return (
       <span className="text-warn">
-        No Textile FX liquidity for this size right now ({q.noQuoteReason ?? "no_quote"}).{q.retryAfterMs ? ` Try again in ${Math.ceil(q.retryAfterMs / 1000)} s.` : ""}
+        No one is offering this conversion right now{q.noQuoteReason === "no_makers_online" ? "" : ` (${q.noQuoteReason ?? "no quote"})`}. You can still submit, but the payout may be delayed until a conversion is available; USD₮ is paid without conversion.{q.retryAfterMs ? ` Try again in ${Math.ceil(q.retryAfterMs / 1000)} s.` : ""}
       </span>
     );
   }
@@ -70,7 +72,7 @@ function QuoteView({ q }: { q: TextileQuoteResponse }) {
 type Slip =
   | { kind: "preview"; lines: [string, string][] }
   | { kind: "error"; error: ApiError }
-  | { kind: "done"; submissionId: string; verdict: string; agentId: string | null; payoutLine: string };
+  | { kind: "done"; submissionId: string; verdictLine: string; agentId: string | null; payoutLine: string; earlier?: boolean };
 
 const toApiError = (status: number, body: unknown): ApiError =>
   body && typeof body === "object" && "code" in body && "message" in body ? (body as ApiError) : { ok: false, code: "INTERNAL", message: `HTTP ${status}` };
@@ -182,14 +184,26 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
   const qs = quote && quote.token === token ? quote.state : null;
   const maxT = duration ?? 60;
   const addressOk = isAddress(payoutAddress);
+  const submitted = slip?.kind === "done";
+  /** Textile FX converts at least 1 USD₮; smaller rewards are paid in USD₮ only. */
+  const localOk = isPreview || localPayoutAllowed(bounty.rewardUsdt);
   const canSubmit =
+    !submitted &&
     Boolean(clip) &&
     !reading &&
+    (token === "USDT" || localOk) &&
     (outcome === "pass" || (failLabel.trim().length > 0 && markLocked)) &&
     (isPreview || (addressOk && identity.verified && duration !== null && Boolean(device) && !deviceProblem));
 
+  /** Shows (and keeps) the receipt. Once a job has one, the page submits nothing more for it. */
+  function showReceipt(r: { submissionId: string; verdictLine: string; agentId: string | null; payoutLine: string }, earlier = false) {
+    onDirty(false);
+    setSlip({ kind: "done", ...r, earlier });
+    if (!isPreview) saveReceipt({ jobId, title: bounty.title, ...r, at: new Date().toISOString() });
+  }
+
   async function submit() {
-    if (!canSubmit) return;
+    if (!canSubmit || submitted) return;
     if (isPreview) {
       setSlip({
         kind: "preview",
@@ -249,7 +263,9 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         const tokenRes = await fetch(tokenUrl, { method: "POST", headers: { ...(await signAgentRequest(agent, "POST", tokenUrl, tokenBody)), "content-type": "application/json" }, body: tokenBody });
         const tokenJson = (await tokenRes.json().catch(() => null)) as { clientToken?: string; access?: "public" | "private" } | null;
         if (!tokenRes.ok || !tokenJson?.clientToken) {
-          setSlip({ kind: "error", error: toApiError(tokenRes.status, tokenJson) });
+          const earlier = tokenRes.status === 409 ? receiptForJob(jobId) : null;
+          if (earlier) showReceipt(earlier, true);
+          else setSlip({ kind: "error", error: toApiError(tokenRes.status, tokenJson) });
           return;
         }
         setBusy("Uploading the recording…");
@@ -261,17 +277,25 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         const headers = await signAgentRequest(agent, "POST", submitUrl, manifestText);
         res = await fetch(submitUrl, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: manifestText });
       }
-      const body = (await res.json().catch(() => null)) as { ok?: boolean; submission?: { id: string; verdict: string } } | null;
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        alreadySubmitted?: boolean;
+        submission?: { id: string; verdict: string; failure?: { atSec: number; label: string } | null };
+      } | null;
       if (res.ok && body?.submission) {
-        onDirty(false);
-        setSlip({
-          kind: "done",
-          submissionId: body.submission.id,
-          verdict: body.submission.verdict,
-          agentId: identity.agentId,
-          // A local-currency amount is fixed by a firm Textile FX quote at payout time; the quote shown before was indicative.
-          payoutLine: `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? " in USD₮" : ` converted to ${TOKENS[token].displaySymbol} via Textile FX at payout time (the earlier quote was indicative)`} to ${payoutAddress.slice(0, 6)}…${payoutAddress.slice(-4)}`,
-        });
+        showReceipt(
+          {
+            submissionId: body.submission.id,
+            verdictLine: verdictLine(body.submission.verdict, body.submission.failure, timecode),
+            agentId: identity.agentId,
+            // A local-currency amount is fixed by a firm Textile FX quote at payout time; the quote shown before was indicative.
+            payoutLine: `${formatToken(bounty.rewardUsdt)}${token === "USDT" ? " in USD₮" : ` converted to ${TOKENS[token].displaySymbol} via Textile FX at payout time (the earlier quote was indicative)`} to ${payoutAddress.slice(0, 6)}…${payoutAddress.slice(-4)}`,
+          },
+          Boolean(body.alreadySubmitted),
+        );
+      } else if (res.status === 409 && receiptForJob(jobId)) {
+        // This browser already submitted this job (the response was lost, or Submit was tapped again).
+        showReceipt(receiptForJob(jobId)!, true);
       } else setSlip({ kind: "error", error: toApiError(res.status, body) });
     } catch (err) {
       if (isUnreadableFileError(err)) {
@@ -300,7 +324,11 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
 
   const reason = busy
     ? busy
-    : reading
+    : submitted
+      ? "Submitted. The buyer reviews your run; you are paid automatically when they accept it."
+      : !localOk && token !== "USDT"
+        ? "Pick US dollar (USD₮): local currency needs a reward of at least 1 USD₮."
+        : reading
       ? "Reading the video…"
       : !clip
       ? "Add a recording to continue."
@@ -327,7 +355,7 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
         <CardHead title={<><span className="mr-2 text-ink-3">3</span>Recording</>} />
         <div className="card-body gap-5!">
           <label className="relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-[8px] border border-dashed border-line-2 bg-well p-5 text-center transition-colors hover:bg-bg-2">
-            <input type="file" accept="video/mp4,video/webm" className="sr-only" onChange={(e) => {
+            <input type="file" accept="video/mp4,video/webm" className="sr-only" disabled={submitted || Boolean(busy)} onChange={(e) => {
                 void onFile(e.target.files?.[0]);
                 // Lets the tester pick the same file again after an error.
                 e.currentTarget.value = "";
@@ -438,6 +466,11 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
                   {!clip && <span className="text-[13px] text-ink-2">Add the recording to scrub through it.</span>}
                 </div>
               </div>
+              {markLocked && markAtClipEnd(failAt, duration) && (
+                <p className="text-[13px] text-warn" role="status">
+                  You marked the very end of the clip. If it broke earlier, drag back to the moment it broke; the buyer jumps straight to this second.
+                </p>
+              )}
               <label className="grid gap-2">
                 <span className="label">What broke?</span>
                 <input className="field" value={failLabel} maxLength={120} onChange={(e) => setFailLabel(e.target.value)} placeholder="e.g. The pay button is hidden by the keyboard" />
@@ -460,15 +493,27 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
               <span className="amount text-[14px]">{isPreview ? "Not paid" : formatToken(bounty.rewardUsdt)}</span>
             </button>
             <div className="grid">
-              <button type="button" role="radio" aria-checked={token !== "USDT"} className="radio" onClick={() => token === "USDT" && pickToken(localTokens[0])}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={token !== "USDT"}
+                aria-disabled={!localOk}
+                disabled={!localOk}
+                className="radio disabled:opacity-60"
+                onClick={() => localOk && token === "USDT" && pickToken(localTokens[0])}
+              >
                 <span className="mark" aria-hidden />
                 <span>
                   Local currency
-                  <span className="block text-[13px] text-ink-2">Converted from USD₮ through Textile FX at payout time.</span>
+                  <span className="block text-[13px] text-ink-2">
+                    {localOk
+                      ? "Converted from USD₮ through Textile FX at payout time."
+                      : `Starts at 1 USD₮ (the Textile FX minimum per conversion). This job pays ${formatToken(bounty.rewardUsdt)}, so it is paid in USD₮.`}
+                  </span>
                 </span>
                 <span aria-hidden />
               </button>
-              {token !== "USDT" && (
+              {token !== "USDT" && localOk && (
                 <div className="grid gap-3 px-4 pb-4 pl-[46px]">
                   <label className="grid gap-1.5">
                     <span className="label">Currency</span>
@@ -517,11 +562,12 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
       {slip?.kind === "error" && <ApiNotice error={slip.error} />}
       {slip?.kind === "done" && (
         <div role="status" className="card swap">
-          <CardHead title="Recording submitted" level={3} chip={<Chip kind="verified">Self-verified</Chip>} />
+          <CardHead title={slip.earlier ? "Already submitted" : "Recording submitted"} level={3} chip={<Chip kind="verified">Self-verified</Chip>} />
+          {slip.earlier && <p className="card-body pb-0! text-[14px] text-ink-2">This recording was already saved for this job. Nothing new was sent.</p>}
           <dl className="rows card-body">
             {[
               ["Submission", slip.submissionId],
-              ["Verdict", slip.verdict],
+              ["Result", slip.verdictLine],
               ["Tester", slip.agentId ? `Self Agent ID #${slip.agentId}` : "Not recorded"],
               ["Payout", `${slip.payoutLine}, sent automatically when the buyer accepts your run. Not paid yet.`],
             ].map(([k, v]) => (
@@ -551,13 +597,41 @@ function JobWorkspace({ bounty, isPreview, device, identity, payoutAddress, setP
 
       <div className="submitbar">
         <button type="button" onClick={submit} disabled={!canSubmit || Boolean(busy)} className="btn wide">
-          {busy ? "Submitting…" : isPreview ? "Submit practice run (not paid)" : "Submit recording"}
+          {busy ? "Submitting…" : submitted ? (isPreview ? "Practice run submitted" : "Submitted ✓") : isPreview ? "Submit practice run (not paid)" : "Submit recording"}
         </button>
         <p className={`text-center text-[13px] ${canSubmit && !busy ? "text-ink-2" : "text-ink"}`} aria-live="polite">
           {reason}
         </p>
       </div>
     </div>
+  );
+}
+
+/** Receipts of what this browser submitted. A submitted job leaves the open list; this keeps its trace. */
+function MySubmissions() {
+  const [list, setList] = useState<TesterReceipt[]>([]);
+  useEffect(() => {
+    const load = () => setList(loadReceipts());
+    void Promise.resolve().then(load);
+    window.addEventListener("pocketlab:receipts", load);
+    return () => window.removeEventListener("pocketlab:receipts", load);
+  }, []);
+  if (list.length === 0) return null;
+  return (
+    <section className="card">
+      <CardHead title={`Your submissions · ${list.length}`} />
+      <ul className="list card-body">
+        {list.map((r) => (
+          <li key={r.submissionId} className="grid gap-1">
+            <p className="font-medium">{r.title}</p>
+            <p className="text-[13px] text-ink-2">{r.verdictLine}</p>
+            <p className="text-[13px] text-ink-2">
+              {r.payoutLine}. Paid automatically when the buyer accepts. <span className="font-mono">{r.submissionId.slice(0, 12)}…</span>
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -683,6 +757,8 @@ export function TesterDesk() {
               {bounty && <JobSlate b={bounty} practice={view.isPractice} />}
             </div>
           </section>
+
+          <MySubmissions />
 
           <section className="card">
             <CardHead title={<><span className="mr-2 text-ink-3">2</span>Your Self tester ID</>} chip={identity.verified ? <Chip kind="verified">Verified</Chip> : undefined} />
