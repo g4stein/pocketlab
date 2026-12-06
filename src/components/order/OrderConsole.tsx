@@ -13,7 +13,8 @@ import { X402_ASSETS } from "@/lib/celo-config";
 import { postJson } from "@/lib/client/api";
 import { useNow } from "@/lib/client/use-clock";
 import { useCases } from "@/lib/client/use-cases";
-import { isUserRejection, paidError, payX402, stablecoinBalances, useInjectedWallet } from "@/lib/client/wallet";
+import { isUserRejection, paidError, payX402, stablecoinBalances, useBuyerWallet } from "@/lib/client/wallet";
+import { WalletOptions, WalletPromptBar } from "@/components/order/WalletOptions";
 import { addressUrl, formatUnits, isAddress, truncateMiddle, txUrl, usdToAtomic } from "@/lib/format";
 
 const VIEWPORTS = [
@@ -158,7 +159,7 @@ function TermsView({ terms, retestOf }: { terms: X402Terms; retestOf?: string })
 export function OrderConsole() {
   const { status, loading, error: statusError, refresh: refreshStatus } = useSystemStatus();
   const { cases, refresh, readAt } = useCases();
-  const wallet = useInjectedWallet();
+  const wallet = useBuyerWallet();
   const now = useNow();
   const [asset, setAssetState] = useState("USDT");
   const setAsset = useCallback((a: string) => setAssetState(a), []);
@@ -380,17 +381,16 @@ export function OrderConsole() {
   } else if (phase.k === "unconfirmed") {
     action = { label: checking ? "Checking…" : "Check status", onClick: checkStatus, disabled: checking };
   } else if (phase.k === "signing") {
-    action = { label: "Confirm in your wallet…", disabled: true };
+    action = { label: wallet.walletName ? `Approve in ${wallet.walletName}…` : "Confirm in your wallet…", disabled: true };
+    if (wallet.kind === "walletconnect") explain = `Approve the payment in ${wallet.walletName ?? "your wallet app"}, then come back to this tab. Nothing is charged until you approve.`;
   } else if (phase.k === "settling") {
     action = { label: "Waiting for Celo…", disabled: true };
-  } else if (wallet.state.status === "unavailable") {
-    action = { label: "Copy this page's link", onClick: () => void navigator.clipboard?.writeText(window.location.href) };
-    explain = "No browser wallet found. Open this page in your wallet app's browser (MetaMask, Trust Wallet, Valora) or install a wallet extension. An agent can pay over x402 instead: see below.";
   } else if (wallet.state.status === "disconnected") {
-    action = { label: "Connect wallet", onClick: () => void wallet.connect() };
+    // In a wallet app's browser or with an extension, connect it directly; otherwise open the WalletConnect picker.
+    action = { label: "Connect wallet", onClick: () => void (wallet.hasInjected ? wallet.connect() : wallet.connectWalletConnect()) };
   } else if (wallet.state.status === "connecting") {
     action = { label: "Connecting…", disabled: true };
-    explain = "Approve the connection in your wallet.";
+    explain = wallet.hasInjected ? "Approve the connection in your wallet." : "Pick your wallet. On a phone it opens the wallet app: approve there, then come back to this tab.";
   } else if (!wallet.onCelo) {
     action = { label: "Switch to Celo", onClick: () => void wallet.switchToCelo() };
     explain = "Your wallet is on another network. PocketLab takes payment on Celo mainnet (chain 42220).";
@@ -542,7 +542,16 @@ export function OrderConsole() {
                       {connected ? (
                         <>
                           Your connected wallet <Hash value={connected} href={addressUrl(connected)} />
+                          {wallet.walletName && <span className="text-ink-2"> · {wallet.walletName} via WalletConnect</span>}
                           {!wallet.onCelo && <span className="text-fail"> · not on Celo</span>}
+                          {phase.k !== "signing" && phase.k !== "settling" && (
+                            <>
+                              {" · "}
+                              <button type="button" className="link" onClick={() => void wallet.disconnect()}>
+                                Disconnect
+                              </button>
+                            </>
+                          )}
                         </>
                       ) : (
                         "Your wallet, once connected. It signs one payment authorization; the Celo x402 facilitator settles it and pays the gas, so you need no CELO."
@@ -559,6 +568,9 @@ export function OrderConsole() {
               )}
 
               {explain && <p className="text-[14px] text-ink-2">{explain}</p>}
+              {!devMode && (wallet.state.status === "disconnected" || wallet.state.status === "connecting") && (
+                <WalletOptions hasInjected={wallet.hasInjected} onWalletConnect={() => void wallet.connectWalletConnect()} busy={wallet.state.status === "connecting"} />
+              )}
               {phase.k === "rejected" && (
                 <div role="status" className="notice is-warn">
                   <Wallet aria-hidden />
@@ -754,6 +766,7 @@ await pay("/api/x402/orders", { method: "POST", body: JSON.stringify(order) });`
           {actionButton("btn-sm min-h-12! max-w-[62%] truncate")}
         </div>
       )}
+      <WalletPromptBar />
       <span className="sr-only" aria-live="polite">
         {phase.k === "paid" ? "Payment verified on Celo." : phase.k === "settling" ? "Waiting for Celo." : ""}
       </span>

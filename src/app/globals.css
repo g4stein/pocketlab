@@ -1986,3 +1986,23 @@ select optgroup {
     min-height: 44px;
   }
 }
+
+@layer components {
+  /* WalletConnect: "Approve in <wallet>" while a request waits in the wallet app. Sits above the pay bar. */
+  .wallet-prompt {
+    position: fixed;
+    left: 50%;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: var(--s-1h);
+    width: min(560px, calc(100vw - 24px));
+    transform: translateX(-50%);
+    padding: 10px 12px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-card);
+    background: var(--card);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+  }
+}

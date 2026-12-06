@@ -286,3 +286,24 @@ export function selfAgentInfoUrl(agentId: bigint | number | string): string {
 export function celoscanTxUrl(hash: Hex): string {
   return `${CELO_EXPLORER_URL}/tx/${hash}`;
 }
+
+/* -------------------------------------------------------------------------- */
+/* WalletConnect (browser checkout on /order)                                  */
+/* -------------------------------------------------------------------------- */
+/**
+ * Reown (WalletConnect) Cloud project for the buyer wallet picker. Public by
+ * design: it identifies the app to the WalletConnect relay and ships in the
+ * browser bundle. Abuse is limited by the domain allowlist in the Reown
+ * dashboard (pocketlab-eight.vercel.app, localhost), not by keeping it secret.
+ */
+export const WALLETCONNECT_PROJECT_ID = "70f16e366ed3e6f2cdf5f536a2ad8df6";
+
+/**
+ * Wallets shown first in the picker (WalletConnect explorer ids). Only wallets
+ * that were tested end to end on Celo (connect + EIP-3009 x402 signature) belong
+ * here; everything else stays under "All wallets".
+ */
+export const FEATURED_WALLETS = {
+  metamask: "c57ca95b47569778a828d19178114f4db188b89b763c899ba0be274e97267d96",
+  trust: "4622a2b2d6af1c9844944291e5e7351a6aa24cd7b23099efac1b2fd875da31a0",
+} as const;
