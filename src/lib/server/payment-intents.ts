@@ -20,13 +20,29 @@ export interface PayerContext {
 
 export const sameAddress = (a?: string | null, b?: string | null) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
-/** A reservation blocks competing payments until it settles, is released, or expires. */
+/**
+ * A payment whose outcome is unknown: the settle timed out (`indeterminate`),
+ * it settled but was not stored (`settled_unrecorded`), or the function died
+ * mid-settlement (`reserved` past its TTL, which is longer than the routes'
+ * maxDuration). It may have moved funds, so it keeps blocking competing
+ * payments until `POST /api/admin/reconcile` applies or releases it.
+ */
+export function isUncertainIntent(i: PaymentIntent, nowMs: number): boolean {
+  return i.status === "indeterminate" || i.status === "settled_unrecorded" || (i.status === "reserved" && Date.parse(i.expiresAt) <= nowMs);
+}
+
+/** A reservation in flight, or an uncertain payment, blocks competing payments for the same unlock or retest. */
 export function isBlockingIntent(i: PaymentIntent, nowMs: number): boolean {
-  return i.status === "reserved" && Date.parse(i.expiresAt) > nowMs;
+  return i.status === "reserved" || isUncertainIntent(i, nowMs);
+}
+
+export function findBlockingIntent(db: Database, kind: PaymentIntent["kind"], key: string, nowMs: number): { intent: PaymentIntent; uncertain: boolean } | null {
+  const intent = db.paymentIntents.find((i) => i.kind === kind && i.key === key && isBlockingIntent(i, nowMs));
+  return intent ? { intent, uncertain: isUncertainIntent(intent, nowMs) } : null;
 }
 
 export function hasBlockingIntent(db: Database, kind: PaymentIntent["kind"], key: string, nowMs: number): boolean {
-  return db.paymentIntents.some((i) => i.kind === kind && i.key === key && isBlockingIntent(i, nowMs));
+  return findBlockingIntent(db, kind, key, nowMs) !== null;
 }
 
 /** Builds and stores a reservation. Call inside `store.update`. */

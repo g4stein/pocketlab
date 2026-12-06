@@ -81,6 +81,8 @@ export async function POST(req: Request) {
     return json(result.type === "blob.generate-client-token" ? { ...result, access } : result);
   } catch (err) {
     if (err instanceof Refused) return err.response;
-    return apiError(400, { code: "BAD_REQUEST", message: err instanceof Error ? err.message : "Upload token request failed" });
+    // Store and SDK errors can name internals: log them, answer with a fixed message.
+    console.error("[uploads/token] token request failed", err);
+    return apiError(400, { code: "BAD_REQUEST", message: "Upload token request failed. Check the request and try again." });
   }
 }

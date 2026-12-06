@@ -15,7 +15,7 @@ import { timecode } from "@/lib/format";
 import { isCaseUnlockedFor } from "@/lib/server/bench";
 import { clipPlaybackPath, clipUrlSecret, isPrivateClip } from "@/lib/server/clip-links";
 import { checkRetest, newCaseRecord, type PaidNewCaseBody, RETEST_ERROR_TEXT, retestCaseRecord } from "@/lib/server/orders";
-import { hasBlockingIntent, patchIntent, pushIntent, sameAddress, type PayerContext } from "@/lib/server/payment-intents";
+import { findBlockingIntent, patchIntent, pushIntent, sameAddress, type PayerContext } from "@/lib/server/payment-intents";
 import { settlementReceipt } from "@/lib/server/x402-receipts";
 import type { Database, PaymentIntent, QACase, ReceiptEvent, Submission } from "@/lib/store";
 import type { Settlement } from "@/lib/x402-celo";
@@ -44,15 +44,33 @@ export function precheckOrder(db: Database, order: PaidOrder, nowMs: number): Fl
   if (order.type === "new") return null;
   const check = checkRetest(db, order.originalId);
   if (!check.ok) return retestError(check.error);
-  if (hasBlockingIntent(db, "retest", order.originalId, nowMs)) {
-    return { status: 409, code: "CONFLICT", message: `A retest payment for this case is already in progress. ${NOTHING_CHARGED}` };
-  }
+  const blocking = findBlockingIntent(db, "retest", order.originalId, nowMs);
+  if (blocking) return blockingError("retest", blocking.uncertain);
   return null;
+}
+
+/** 409 for a competing payment: one still in flight, or an earlier one whose outcome is unknown. */
+function blockingError(what: "retest" | "unlock", uncertain: boolean): FlowError {
+  const subject = what === "retest" ? "A retest payment for this case" : "An unlock payment for this order";
+  if (!uncertain) return { status: 409, code: "CONFLICT", message: `${subject} is already in progress. ${NOTHING_CHARGED}` };
+  return {
+    status: 409,
+    code: "CONFLICT",
+    message: `${subject.replace(/^An? /, "An earlier ")} was not confirmed and may have settled on Celo. Check your wallet on Celoscan before paying again: PocketLab reconciles it first. ${NOTHING_CHARGED}`,
+  };
+}
+
+/** Only the buyer who ordered the original test may order (and so own) its retest. */
+function retestOwnerError(db: Database, order: PaidOrder, payer: string | null | undefined): FlowError | null {
+  if (order.type !== "retest") return null;
+  const original = db.cases.find((c) => c.id === order.originalId);
+  if (!original || sameAddress(original.requesterAgentAddress, payer)) return null;
+  return { status: 403, code: "UNAUTHORIZED", message: `Only the buyer who ordered the original test (${original.requesterAgentAddress}) can order its retest. ${NOTHING_CHARGED}` };
 }
 
 /** After the payment is verified, before it settles: re-check and reserve the slot atomically. */
 export function reserveOrder(db: Database, order: PaidOrder, ctx: PayerContext): { ok: true; intent: PaymentIntent } | { ok: false; error: FlowError } {
-  const err = precheckOrder(db, order, ctx.nowMs);
+  const err = precheckOrder(db, order, ctx.nowMs) ?? retestOwnerError(db, order, ctx.payer);
   if (err) return { ok: false, error: err };
   const intent = order.type === "new" ? pushIntent(db, "order", null, ctx, order) : pushIntent(db, "retest", order.originalId, ctx, order);
   return { ok: true, intent };
@@ -84,7 +102,9 @@ export function applyPaidOrder(db: Database, intentId: string, order: PaidOrder,
   } else {
     // The reservation makes a lost race very unlikely; check again inside the write anyway.
     const check = checkRetest(db, order.originalId);
-    if (check.ok) created = retestCaseRecord(check.original, check.firstRunNullifier, s.amountAtomic, { fundingReceiptId: receipt.id, requesterAgentAddress: s.payer });
+    const owner = retestOwnerError(db, order, s.payer);
+    if (owner) conflict = "Only the buyer who ordered the original test can order its retest";
+    else if (check.ok) created = retestCaseRecord(check.original, check.firstRunNullifier, s.amountAtomic, { fundingReceiptId: receipt.id, requesterAgentAddress: s.payer });
     else conflict = RETEST_ERROR_TEXT[check.error];
   }
 
@@ -223,9 +243,8 @@ export function reserveUnlock(db: Database, orderId: string, ctx: PayerContext):
     return { ok: false, error: { status: 403, code: "UNAUTHORIZED", message: `Only the buyer who ordered this test (${c.requesterAgentAddress}) can unlock it. ${NOTHING_CHARGED}` } };
   }
   if (isCaseUnlockedFor(db, c, ctx.payer)) return { ok: false, alreadyUnlocked: true };
-  if (hasBlockingIntent(db, "unlock", orderId, ctx.nowMs)) {
-    return { ok: false, error: { status: 409, code: "CONFLICT", message: `An unlock payment for this order is already in progress. ${NOTHING_CHARGED}` } };
-  }
+  const blocking = findBlockingIntent(db, "unlock", orderId, ctx.nowMs);
+  if (blocking) return { ok: false, error: blockingError("unlock", blocking.uncertain) };
   return { ok: true, intent: pushIntent(db, "unlock", orderId, ctx, { orderId }) };
 }
 

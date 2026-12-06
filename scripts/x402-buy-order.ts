@@ -8,7 +8,7 @@
  *        [--viewport 360x800] [--network 3g] [--platform android] [--name "Team"]
  *   npm run x402:buy -- --retest case_…
  *   npm run x402:buy -- --unlock case_…        (signed by BUYER_PRIVATE_KEY: free if this buyer already unlocked)
- *   npm run x402:buy -- --accept case_… --submission sub_…   (no payment: signs the accept; the agent pays the tester)
+ *   npm run x402:buy -- --accept case_… --submission sub_… --send   (no payment: signs the accept; the agent pays the tester; dry run without --send)
  *   common: [--url https://your-host] [--asset USDT|USDC|USAT] [--max-atomic 5000000] [--pay]
  *
  * Pays from BUYER_PRIVATE_KEY: a separate buyer wallet (local .env.local only),
@@ -64,6 +64,11 @@ async function accept(base: string, orderId: string) {
   if (!submissionId) throw new Error("--accept needs --submission <submissionId> (it is in the unlock report).");
   const account = privateKeyToAccount(requireEnv("BUYER_PRIVATE_KEY") as Hex);
   const url = `${base}/api/orders/${encodeURIComponent(orderId)}/accept`;
+  if (!hasFlag("send")) {
+    console.log(`Dry run: would POST ${url} as ${account.address} for submission ${submissionId}.`);
+    console.log("Accepting makes PocketLab pay the tester on Celo mainnet and cannot be undone. Re-run with --send to accept.");
+    return;
+  }
   console.log(`POST ${url} as ${account.address}`);
   const res = await fetch(url, {
     method: "POST",

@@ -8,6 +8,9 @@ import { publicReceipt } from "@/lib/server/x402-receipts";
 import { getStore } from "@/lib/store";
 import { handlePaidRequest } from "@/lib/x402-celo";
 
+/** Shorter than PAYMENT_INTENT_TTL_MS (3 min), see the orders route. */
+export const maxDuration = 60;
+
 const ORDER_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 const flowError = (e: FlowError) => apiError(e.status, { code: e.code, message: e.message });
