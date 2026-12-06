@@ -32,6 +32,7 @@
     "@selfxyz/agent-sdk": "^0.3.1",
     "@selfxyz/qrcode": "^1.0.25",
     "@vercel/blob": "^2.9.0",
+    "@walletconnect/ethereum-provider": "2.21.1",
     "@x402/core": "^2.32.0",
     "@x402/evm": "^2.32.0",
     "@x402/extensions": "^2.32.0",

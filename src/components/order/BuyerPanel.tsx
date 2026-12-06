@@ -92,7 +92,10 @@ function OrderRow({
     setBusy("unlock");
     setError(null);
     try {
-      const h = await buyerHeaders(address, "unlock", orderId);
+      // The free re-read signature only helps a buyer who already paid; a first unlock goes straight to the
+      // payment (one wallet approval, not two). If the receipt check is wrong, the server still recognises
+      // the earlier unlock and cancels the payment unsettled.
+      const h = unlockedOnchain || closed ? await buyerHeaders(address, "unlock", orderId) : undefined;
       const r = await payX402<{ ok: boolean; report: Report }>({ url: `/api/x402/results/${encodeURIComponent(orderId)}/unlock`, address, assetSymbol: asset, maxAtomic: unlockPriceAtomic, headers: h });
       if (r.ok && r.body?.report) {
         setReport(r.body.report);

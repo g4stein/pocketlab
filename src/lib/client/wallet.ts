@@ -1,18 +1,20 @@
 "use client";
 
 /**
- * Injected browser wallet (MetaMask, Trust Wallet, Valora, Rabby…) on Celo
- * mainnet, and x402 payments signed by it. The wallet only signs: an EIP-3009
+ * The buyer's wallet on Celo mainnet: an injected wallet (extension, or a wallet
+ * app's own browser) or a WalletConnect session (walletconnect.ts), and x402
+ * payments signed by it. The wallet only signs: an EIP-3009
  * authorization for each x402 payment (the Celo facilitator settles it and
  * pays the gas) and plain EIP-191 messages for unlock re-reads and accepts.
  * It never sends a transaction from this page.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPublicClient, createWalletClient, custom, erc20Abi, getAddress, type Address, type EIP1193Provider } from "viem";
 import { celo } from "viem/chains";
 
 import { BUYER_HEADERS, buyerAuthMessage, type BuyerAction } from "@/lib/buyer-auth-message";
 import { CELO_CAIP2, X402_ASSETS } from "@/lib/celo-config";
+import { connectWalletConnect, disconnectWalletConnect, isPickerClosed, restoreWalletConnect, walletPromptStore, type WalletPrompt } from "@/lib/client/walletconnect";
 
 declare global {
   interface Window {
@@ -21,65 +23,148 @@ declare global {
 }
 
 export type WalletState =
-  | { status: "unavailable" }
   | { status: "disconnected" }
   | { status: "connecting" }
   | { status: "connected"; address: Address; chainId: number };
 
+export type WalletKind = "injected" | "walletconnect";
+
+/**
+ * The one wallet every buyer action signs with: the WalletConnect session once
+ * the buyer picked one, else the injected wallet. Order, unlock, accept and
+ * retest all read it through provider(), so they always use the same signer.
+ */
+let active: { kind: WalletKind; provider: EIP1193Provider; wallet: string | null } | null = null;
+
+const injected = (): EIP1193Provider | null => (typeof window !== "undefined" && window.ethereum ? window.ethereum : null);
+
 function provider(): EIP1193Provider | null {
-  return typeof window !== "undefined" && window.ethereum ? window.ethereum : null;
+  return active?.provider ?? injected();
 }
 
 export function walletClient(address: Address) {
   const p = provider();
-  if (!p) throw new Error("No browser wallet found");
+  if (!p) throw new Error("No wallet connected");
   return createWalletClient({ account: address, chain: celo, transport: custom(p) });
 }
 
-/** Reads go through the wallet's own RPC, so no extra endpoint or CORS setup is needed. */
+/** Reads go through the wallet's own RPC (WalletConnect: forno), so no extra endpoint or CORS setup is needed. */
 export function walletPublicClient() {
   const p = provider();
-  if (!p) throw new Error("No browser wallet found");
+  if (!p) throw new Error("No wallet connected");
   return createPublicClient({ chain: celo, transport: custom(p) });
 }
 
-export function useInjectedWallet() {
+/** Set when the buyer disconnected an injected wallet, so the page stops reading its accounts until they connect again. */
+const INJECTED_OFF = "pocketlab.injected-off";
+
+export function useBuyerWallet() {
   const [state, setState] = useState<WalletState>({ status: "disconnected" });
   const [error, setError] = useState<string | null>(null);
+  const [kind, setKind] = useState<WalletKind | null>(null);
+  const [walletName, setWalletName] = useState<string | null>(null);
+  const [hasInjected, setHasInjected] = useState(false);
+  /** Bumped whenever the active provider changes, so the event listeners re-attach. */
+  const [epoch, setEpoch] = useState(0);
 
   const read = useCallback(async (request: boolean) => {
     const p = provider();
-    if (!p) return setState({ status: "unavailable" });
+    if (!p || (!active && !request && localStorage.getItem(INJECTED_OFF))) return setState({ status: "disconnected" });
     try {
       const accounts = (await p.request({ method: request ? "eth_requestAccounts" : "eth_accounts" })) as string[];
       if (!accounts.length) return setState({ status: "disconnected" });
       const chainId = Number(await p.request({ method: "eth_chainId" }));
       setState({ status: "connected", address: getAddress(accounts[0]), chainId });
     } catch (err) {
-      setError(isUserRejection(err) ? "You declined the connection in your wallet. Nothing was shared." : err instanceof Error ? err.message : "The wallet refused the connection");
+      setError(isUserRejection(err) ? "You declined the connection in your wallet. Nothing was shared." : err instanceof Error ? err.message.split("\n")[0].slice(0, 200) : "The wallet refused the connection");
       setState({ status: "disconnected" });
     }
   }, []);
 
+  const activate = useCallback((next: typeof active) => {
+    active = next;
+    setKind(next?.kind ?? (injected() ? "injected" : null));
+    setWalletName(next?.wallet ?? null);
+    setEpoch((e) => e + 1);
+  }, []);
+
+  // First load: restore an earlier WalletConnect session, else read the injected wallet (never prompts).
+  useEffect(() => {
+    let alive = true;
+    void Promise.resolve().then(async () => {
+      setHasInjected(Boolean(injected()));
+      const wc = await restoreWalletConnect();
+      if (!alive) return;
+      if (wc) activate({ kind: "walletconnect", provider: wc.provider, wallet: wc.wallet });
+      else if (injected()) setKind("injected");
+      await read(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activate, read]);
+
+  // Account, network and session changes in the wallet refresh the page's view of it.
   useEffect(() => {
     const p = provider();
-    // read() sets state after an await, never synchronously inside the effect.
-    void Promise.resolve().then(() => read(false));
     if (!p) return;
     const onChange = () => void read(false);
+    const onGone = () => {
+      if (active?.kind !== "walletconnect") return;
+      void disconnectWalletConnect();
+      activate(null);
+      setState({ status: "disconnected" });
+    };
     p.on?.("accountsChanged", onChange);
     p.on?.("chainChanged", onChange);
+    p.on?.("disconnect", onGone as never);
     return () => {
       p.removeListener?.("accountsChanged", onChange);
       p.removeListener?.("chainChanged", onChange);
+      p.removeListener?.("disconnect", onGone as never);
     };
-  }, [read]);
+  }, [read, activate, epoch]);
 
+  /** The wallet in this browser (extension, or the wallet app's own browser). */
   const connect = useCallback(async () => {
     setError(null);
+    if (!injected()) return;
+    localStorage.removeItem(INJECTED_OFF);
+    if (active) {
+      await disconnectWalletConnect();
+      activate(null);
+    }
     setState({ status: "connecting" });
     await read(true);
-  }, [read]);
+  }, [read, activate]);
+
+  /** The WalletConnect picker: a wallet app on this phone, or a QR code on a desktop. */
+  const connectWalletConnectFlow = useCallback(async () => {
+    setError(null);
+    setState({ status: "connecting" });
+    try {
+      const wc = await connectWalletConnect();
+      activate({ kind: "walletconnect", provider: wc.provider, wallet: wc.wallet });
+      await read(false);
+    } catch (err) {
+      if (!isPickerClosed(err)) {
+        setError(isUserRejection(err) ? "You declined the connection in your wallet. Nothing was shared." : "WalletConnect could not connect. Try again, or open PocketLab inside your wallet app.");
+      }
+      await read(false);
+    }
+  }, [read, activate]);
+
+  const disconnect = useCallback(async () => {
+    setError(null);
+    if (active?.kind === "walletconnect") {
+      await disconnectWalletConnect();
+      activate(null);
+    } else {
+      localStorage.setItem(INJECTED_OFF, "1");
+      await injected()?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] } as never).catch(() => {});
+    }
+    setState({ status: "disconnected" });
+  }, [activate]);
 
   /** Switches (or adds) Celo mainnet in the wallet. */
   const switchToCelo = useCallback(async () => {
@@ -105,7 +190,25 @@ export function useInjectedWallet() {
     await read(false);
   }, [read, state]);
 
-  return { state, error, connect, switchToCelo, onCelo: state.status === "connected" && state.chainId === celo.id };
+  return {
+    state,
+    error,
+    kind,
+    /** Name of the WalletConnect wallet app ("Trust Wallet"), when connected through WalletConnect. */
+    walletName,
+    /** True when this browser has its own wallet (extension or wallet-app browser). */
+    hasInjected,
+    connect,
+    connectWalletConnect: connectWalletConnectFlow,
+    disconnect,
+    switchToCelo,
+    onCelo: state.status === "connected" && state.chainId === celo.id,
+  };
+}
+
+/** The "Approve in <wallet>" prompt while a WalletConnect request waits in the wallet app. */
+export function useWalletPrompt(): WalletPrompt | null {
+  return useSyncExternalStore(walletPromptStore.subscribe, walletPromptStore.get, walletPromptStore.getServer);
 }
 
 /** True when the user declined in the wallet (EIP-1193 code 4001), anywhere in the error's cause chain. */
