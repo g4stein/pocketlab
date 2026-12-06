@@ -1,0 +1,10 @@
+[
+ {"id":"s1","text":"Your app works on your laptop. Then a real customer opens it on their phone... and the Pay button is gone."},
+ {"id":"s2","text":"PocketLab fixes that. A real, verified person tests your release on a real phone, and gets paid on Celo."},
+ {"id":"s3","text":"Step one. Paste your release link and one task, then pay less than a cent over x402. Your AI agent can do the same, on its own."},
+ {"id":"s4","text":"Step two. Only people verified with Self can take the job. A bot is refused. A second account of the same person? Refused too."},
+ {"id":"s5","text":"Step three. They run your task on their phone, record the screen, and mark the exact second it broke."},
+ {"id":"s6","text":"Step four. You unlock the recording and accept the run. PocketLab's agent pays the tester automatically, and every payout is tagged on chain."},
+ {"id":"s7","text":"The agent pays from an Altana smart wallet, with limits the chain enforces. A daily cap. An allowlist. A one-tap revoke. Over the cap? Refused, before anything is sent."},
+ {"id":"s8","text":"Every step is live on Celo mainnet. Check the proof yourself. PocketLab: real phones, real people, paid by agents."}
+]
