@@ -66,3 +66,15 @@ export function clipReadErrorMessage(err: unknown): string {
   }
   return "This video could not be read. Pick the recording again.";
 }
+
+/** The tester's receipt line for a verdict: "Bug found at 00:08.4 · Pay button hidden" or "Passed". */
+export function verdictLine(verdict: string, failure: { atSec: number; label: string } | null | undefined, timecode: (s: number) => string): string {
+  if (verdict === "pass") return "Passed: the task worked";
+  const what = verdict === "blocked" ? "Blocked" : "Bug found";
+  return failure ? `${what} at ${timecode(failure.atSec)} · ${failure.label}` : what;
+}
+
+/** True when the failure mark sits on the clip's last moment (often an unmoved playhead, worth a second look). */
+export function markAtClipEnd(failAt: number, durationSec: number | null): boolean {
+  return durationSec !== null && durationSec > 1 && failAt >= durationSec - 0.3;
+}
