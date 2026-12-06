@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
+import { useTimelineReplay } from "@/components/bench/use-timeline-replay";
 import { Chip, SampleChip } from "@/components/ui";
 import type { BenchDevice, BenchRun } from "@/lib/bench-model";
 import { DEVICE_SOURCE_NOTE, type RunStoryLabel } from "@/lib/bench-story";
@@ -206,6 +207,7 @@ export function Slate({
   className = "",
   showLockNote = true,
   clipFailed = false,
+  animate = false,
 }: {
   run: BenchRun | null;
   name: string;
@@ -221,8 +223,15 @@ export function Slate({
   className?: string;
   showLockNote?: boolean;
   clipFailed?: boolean;
+  /** Replay the timeline (count-up + playhead) once on view. Only for public slates without a frame or playhead. */
+  animate?: boolean;
 }) {
   const mark = slateMark(run);
+  const root = useRef<HTMLElement>(null);
+  const replayable = animate && !frame && t === null && Boolean(mark);
+  const replay = useTimelineReplay(root, mark?.atSec ?? null, replayable);
+  const shownAt = replay.t ?? mark?.atSec ?? null;
+  const playing = replay.t !== null;
   const failed = mark?.tone === "fail";
   const duration = run?.durationSec ?? 0;
   const device = run ? (run.device.model && !isSample ? `${targetLine(run.device)} · ${run.device.model}` : targetLine(run.device)) : null;
@@ -238,7 +247,7 @@ export function Slate({
           : null;
 
   return (
-    <section className={`slate ${className}`} aria-label={`${name}: ${verdictText(run, story)}`}>
+    <section ref={root} className={`slate ${className}`} aria-label={`${name}: ${verdictText(run, story)}`}>
       <header className="slate-head">
         <div className="min-w-0">
           <h3 className="slate-run">{name}</h3>
@@ -255,12 +264,26 @@ export function Slate({
         {frame && <div className="slate-frame">{frame}</div>}
         <div className="slate-tc-wrap">
           <span className="slate-tc-label">{failed ? (run?.verdict === "blocked" ? "Blocked at" : "Broke at") : mark ? "Passed at" : run ? "No result yet" : "No run yet"}</span>
-          <span className={`tc ${failed ? "is-fail" : mark ? "" : "is-idle"}`}>{mark ? timecode(mark.atSec) : "--:--.-"}</span>
+          {replayable ? (
+            <button
+              type="button"
+              className={`tc ${playing ? "" : failed ? "is-fail" : ""} text-left`}
+              onClick={replay.replay}
+              aria-label={`${failed ? "Broke" : "Passed"} at ${timecode(mark!.atSec)}. Replay the timeline`}
+              title="Replay the timeline (the recording itself is private)"
+            >
+              {timecode(shownAt ?? 0)}
+            </button>
+          ) : (
+            <span className={`tc ${failed ? "is-fail" : mark ? "" : "is-idle"}`}>{mark ? timecode(mark.atSec) : "--:--.-"}</span>
+          )}
           {run?.failure && <span className="text-[14px] text-ink-2">{sentence(run.failure.label)}</span>}
         </div>
       </div>
 
-      {run && duration > 0 && run.verdict && <Rail duration={duration} pin={mark} t={t} onSeek={onSeek} travel={travel} label={`${name} scrub bar`} />}
+      {run && duration > 0 && run.verdict && (
+        <Rail duration={duration} pin={playing ? null : mark} t={playing ? replay.t : t} onSeek={onSeek} travel={travel} label={`${name} scrub bar`} />
+      )}
 
       <p className="slate-verdict">
         {verdictText(run, story)}

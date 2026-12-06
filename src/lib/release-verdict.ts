@@ -20,7 +20,12 @@ export type VerdictOutcome = "FIXED" | "PASS" | "BLOCKED" | "NO_RESULT";
 export type EvidenceState = "VERIFIED" | "INCOMPLETE";
 export type StepStatus = "verified" | "pending" | "missing" | "unknown" | "refused" | "not_applicable";
 /** "team": buyer and every payee are team wallets. "outside": at least one is not. "unknown": a buyer or payee is missing. */
-export type FundingOrigin = "team" | "outside" | "unknown";
+/**
+ * team: buyer and every payee are PocketLab team wallets.
+ * team_funded: a team wallet paid for the order, but a payee is an outside tester.
+ * outside: the buyer is not a team wallet. unknown: an address is missing.
+ */
+export type FundingOrigin = "team" | "team_funded" | "outside" | "unknown";
 
 export interface VerdictStep {
   key: string;
@@ -120,11 +125,13 @@ const COMPLETE: StepStatus[] = ["verified", "not_applicable"];
 /** "team" only when the buyer and every payee are on TEAM_ADDRESSES; any missing address makes it "unknown". */
 export function fundingOrigin(buyer: string | null | undefined, payees: readonly (string | null | undefined)[]): FundingOrigin {
   if (!buyer || payees.some((p) => !p)) return "unknown";
-  return isTeamAddress(buyer) && payees.every((p) => isTeamAddress(p)) ? "team" : "outside";
+  if (!isTeamAddress(buyer)) return "outside";
+  return payees.every((p) => isTeamAddress(p)) ? "team" : "team_funded";
 }
 
 export const ORIGIN_TEXT: Record<FundingOrigin, string> = {
   team: "PocketLab team wallets · not counted as traction",
+  team_funded: "Paid for by a PocketLab team wallet, tested and paid out to an outside tester · the order is not counted as traction",
   outside: "Not a PocketLab team wallet",
   unknown: "Funding origin unverified",
 };
@@ -201,4 +208,23 @@ export function publicLedger(cases: readonly BenchCase[]): LedgerRow[] {
         }),
     )
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+}
+
+/**
+ * The case to open first on the home page, the bench and /verify: the one with
+ * the most on-chain evidence (complete evidence first, then the most verified
+ * steps), newest on a tie. A newer case that is still waiting for its buyer stays
+ * one tap away in the case picker and the ledger; it never replaces a complete
+ * proof just by being newer.
+ */
+export function featuredCase(cases: readonly BenchCase[]): BenchCase | null {
+  const funded = cases.filter((c) => c.source === "store" && c.fundedOnchain);
+  if (funded.length === 0) return null;
+  const score = (c: BenchCase) => {
+    const v = releaseVerdict(c);
+    return { complete: v.evidence === "VERIFIED" ? 1 : 0, steps: v.steps.filter((x) => COMPLETE.includes(x.status)).length, at: c.createdAt ?? "" };
+  };
+  return [...funded]
+    .map((c) => ({ c, s: score(c) }))
+    .sort((a, b) => b.s.complete - a.s.complete || b.s.steps - a.s.steps || b.s.at.localeCompare(a.s.at))[0].c;
 }

@@ -10,6 +10,7 @@ import type { BenchCase } from "@/lib/bench-model";
 import { benchStory } from "@/lib/bench-story";
 import { formatToken } from "@/lib/format";
 import { CALIBRATION_PREVIEW, PREVIEW_CASE_ID } from "@/lib/preview-fixture";
+import { featuredCase } from "@/lib/release-verdict";
 
 const SAMPLE_OPTION = "Sample comparison · scripted replay, not a paid job";
 
@@ -46,12 +47,12 @@ function CaseChip({ c }: { c: BenchCase }) {
 }
 
 export function BenchStory({ cases: all, loading, error, refresh }: { cases: BenchCase[]; loading: boolean; error: string | null; refresh: () => void }) {
-  // Opens on real mainnet data: the latest funded case with a submitted run, else any funded case.
+  // Opens on real mainnet data: the funded case with the most on-chain evidence (featuredCase).
   // The sample comparison appears only after an explicit click, never as a stand-in for live data.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const live = all.filter((c) => c.source === "store");
   const funded = live.filter((c) => c.fundedOnchain);
-  const defaultLive = funded.find((c) => c.before?.verdict) ?? funded[0] ?? live[0] ?? null;
+  const defaultLive = featuredCase(funded) ?? live[0] ?? null;
   const selected: BenchCase | null = selectedId === PREVIEW_CASE_ID ? CALIBRATION_PREVIEW : (live.find((c) => c.id === selectedId) ?? defaultLive);
   const isSample = selected?.source === "preview";
   const story = selected ? benchStory(selected) : null;
