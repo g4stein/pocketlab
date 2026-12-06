@@ -80,7 +80,7 @@ export function assertAttributionTag(tag: string | undefined | null = CELO_ATTRI
 const a = (x: string): Address => getAddress(x);
 
 export const CONTRACTS = {
-  /** ERC-8004 Identity Registry. Sources: SKILL.md, docs.celo.org/build/agents/8004, @altananetwork/sdk ERC8004_ADDRESSES[42220]. */
+  /** ERC-8004 Identity Registry. Sources: Loops event brief, docs.celo.org/build/agents/8004, @altananetwork/sdk ERC8004_ADDRESSES[42220]. */
   erc8004IdentityRegistry: a("0x8004A169FB4a3325136EB29fA0ceB6D2e539a432"),
   /** ERC-8004 Reputation Registry. Source: docs.celo.org/build/agents/8004 (Celo Mainnet table). */
   erc8004ReputationRegistry: a("0x8004BAa17C55a88189AE136b182e5fdA19dE9b63"),

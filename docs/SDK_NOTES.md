@@ -22,7 +22,7 @@ and fetching the official docs listed in §8. No mainnet transactions were sent.
 | `lucide-react` | 1.84.0 | Icons | |
 | `tsx` | 4.23.15 (dev) | Run TS scripts | |
 | `server-only` | 0.0.1 | Build-time guard for server modules | |
-| `@celo/attribution-tags` | 0.7.0 | ERC-8021 tagging + verification | SKILL.md requires ≥ 0.5.0. |
+| `@celo/attribution-tags` | 0.7.0 | ERC-8021 tagging + verification | The Loops event brief requires ≥ 0.5.0. |
 | `@altananetwork/sdk` | 1.2.0 (build `dd71127`, 2026-11-23) | Smart agentic wallet, session keys, x402 buyer, ERC-8004 | Depends on `porto@0.2.37` (pinned), `ox`, `viem`. |
 | `@selfxyz/agent-sdk` | 0.3.1 | Self Agent ID signing + verification | Uses `ethers@^6` internally. |
 | `ethers` | 6.17.0 | Only for the Self integration | Server-side verifier; browser signing in `src/lib/client/self-tester.ts` only (§6.15). |
@@ -137,7 +137,7 @@ All entries have contract code on 42220. Token metadata was read on-chain.
 
 | Name | Address | Decimals | On-chain symbol / name | Sources |
 |---|---|---|---|---|
-| ERC-8004 Identity Registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | — | — | SKILL.md, Celo 8004 docs, Altana `ERC8004_ADDRESSES` |
+| ERC-8004 Identity Registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | — | — | Loops event brief, Celo 8004 docs, Altana `ERC8004_ADDRESSES` |
 | ERC-8004 Reputation Registry | `0x8004BAa17C55a88189AE136b182e5fdA19dE9b63` | — | — | Celo 8004 docs (mainnet table) |
 | Self Agent Registry | `0xaC3DF9ABf80d0F5c020C06B04Cced27763355944` | — | — | Celo Self docs, Self SDK `NETWORKS.mainnet`, Loops page |
 | Textile LimitOrderReactor | `0xa9AA0a64769cBed4d3B1Ceb4Df01CdE915C235b3` | — | — | Loops track page, Textile docs |
@@ -201,13 +201,13 @@ Rules this implies:
 1. **One tagging path.** Every PocketLab-initiated tx goes through `altanaClient.execute(...)` with `appCode` set, or through `createAttributedWalletClient` in `src/lib/attribution.ts`. ESLint refuses `createWalletClient` anywhere else (and any send from browser code); see `eslint.config.mjs`. The tag guard in `celo-config.ts` throws on a blank or malformed tag.
 2. **Payouts are ERC-20 `transfer` calls.** Altana only tags calls that carry data. **A session key sends a plain native-CELO transfer untagged** (`attribution.d.ts:44`). Never pay out in native CELO from the session.
 3. **Textile swaps:** request the quote as a wallet-only taker (no API key), or with an API key and `includeAttribution: false`. Execute the returned `approve` and `swap` calls through `execute(...)`, which adds our tag. Never let Textile add `textile_api`, because indexers read only the last tag and one of the two would be lost.
-4. **Smart-account hashes for Loops.** Altana sends through its relay and Porto's Orchestrator, so the outer tx `from` is the relay, not our wallet. Per SKILL.md, "Find it" cannot discover smart-account txs; **paste the hash** on the Loops Celo checklist. To verify, use `verifyTx({ client, hash })`. It reads Orchestrator intents and returns `sender` (our wallet) for Celo Orchestrator `0xAF140d…9751`. Confirmed on 2026-12-04: the session payouts `0x286c…f21d` and `0xdd38…0359` target that Orchestrator, and `verifyTx` returns `codes: ["altana","celo_66e4368ef8c6"]` with `sender` = the agent wallet. Some public RPCs (forno, dRPC) returned a `null` receipt for these txs on that date while Ankr and Blockscout returned them, and `verifyTx` returns `null` when the receipt is missing, so a `null` result is not proof that a tx is untagged.
+4. **Smart-account hashes for Loops.** Altana sends through its relay and Porto's Orchestrator, so the outer tx `from` is the relay, not our wallet. Per the Loops event brief, "Find it" cannot discover smart-account txs; **paste the hash** on the Loops Celo checklist. To verify, use `verifyTx({ client, hash })`. It reads Orchestrator intents and returns `sender` (our wallet) for Celo Orchestrator `0xAF140d…9751`. Confirmed on 2026-12-04: the session payouts `0x286c…f21d` and `0xdd38…0359` target that Orchestrator, and `verifyTx` returns `codes: ["altana","celo_66e4368ef8c6"]` with `sender` = the agent wallet. Some public RPCs (forno, dRPC) returned a `null` receipt for these txs on that date while Ankr and Blockscout returned them, and `verifyTx` returns `null` when the receipt is missing, so a `null` result is not proof that a tx is untagged.
 
 ---
 
 ## 5. Mandatory evidence per track
 
-Sources: Loops track pages (requirements blocks, fetched from loops.house/agents-open-for-business), the SKILL.md submission fields, and the Loops FAQ.
+Sources: Loops track pages (requirements blocks, fetched from loops.house/agents-open-for-business), the Loops submission fields, and the Loops FAQ.
 
 ### All entries
 - [ ] Every counted tx is on **Celo mainnet** and carries `celo_66e4368ef8c6`. Check the **first** tx with `verifyTx` before sending more.
@@ -268,14 +268,14 @@ Sources: Loops track pages (requirements blocks, fetched from loops.house/agents
 ## 7. Pre-mainnet checklist (closed)
 All items were done before the 2026-12-03 production round trip (see the README receipts):
 - [x] Agent wallet funded with CELO and USD₮ for relay fees.
-- [x] Grant sent. Altana does not tag `grantSession` (see `docs/altana-review.md`); session `execute` txs carry `altana,celo_66e4368ef8c6` with `sender` = our wallet.
+- [x] Grant sent. Altana does not tag `grantSession` (admin actions are untagged, see §4); session `execute` txs carry `altana,celo_66e4368ef8c6` with `sender` = our wallet.
 - [x] The relay's Celo Orchestrator matches `ORCHESTRATOR_ADDRESSES.celo` (§4.4).
 - [x] x402.celo.org API key in use (`/api/system/status` reports `x402.configured: true`). Registering the PayTo on Loops is done on the Loops submission page, not in this repo.
 
 ---
 
 ## 8. Sources
-- `.kiro/skills/loops-agents-open-for-business/SKILL.md` (v0.6.0)
+- Loops event brief for agents-open-for-business (v0.6.0)
 - Loops House event page: https://www.loops.house/agents-open-for-business (track requirements, token table, FAQ)
 - Celo x402 facilitator skill: https://x402.celo.org/skill.md
 - Celo docs: https://docs.celo.org/build/agents/x402, `/attribution-tags`, `/self-agent-id`, `/8004`
@@ -379,10 +379,10 @@ The entry's single agent wallet stays **`0xC5635c2803c775eC65D61c6d86B2efF8B2b89
 
 Registry reads: `sameHuman(252, 254) = true`, equal nullifiers, `getAgentCountForHuman = 2`. Proofs are fresh until 2027-12-03. Keys are held outside the repo.
 
-**Retired test wallet `0xA52e…ea4e`.** A parallel session set it up as a second Altana wallet (ERC-8004 #10232, not used by the entry). It was used to reproduce the Altana findings in `docs/altana-review.md`, then consolidated:
+**Retired test wallet `0xA52e…ea4e`.** A parallel session set it up as a second Altana wallet (ERC-8004 #10232, not used by the entry). It was used to reproduce the Altana SDK findings listed below, then consolidated:
 - funds moved to the agent wallet (12.91 CELO + 0.07 USD₮, tagged `altana,celo_66e4368ef8c6`): [`0x13cbbfc4…b5f9`](https://celoscan.io/tx/0x13cbbfc479b934dab579d03143601a773c848916b65992f46b3698a65883b5f9)
 - its session key revoked: [`0x0ef349a8…b6d6`](https://celoscan.io/tx/0x0ef349a877349b2c0ddb469c3fa454570e39478f54715cb70435d5131c21b6d6). On-chain `accountHasKey` = false; only the admin key remains.
 
 Its earlier x402 / payout / revoke-demo txs are credited to `0xA52e`, not to the entry's wallet. Do not list them as entry traction.
 
-**Altana product review draft:** `docs/altana-review.md`. It covers two findings: `grantSession` and the automatic ERC-8004 registration ignore `appCode`; and `quoteGrantSession` returns `complete: true` while the relay still answers `eoa not delegated`. It is not posted yet.
+**Altana SDK findings (for a product review):** `grantSession` and the automatic ERC-8004 registration ignore `appCode`; and `quoteGrantSession` returns `complete: true` while the relay still answers `eoa not delegated`. It is not posted yet.
