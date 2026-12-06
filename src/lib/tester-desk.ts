@@ -46,3 +46,23 @@ export function testerDeskView({ cases, loading, error, selectedId, practice }: 
 export function switchNeedsConfirm(hasClip: boolean, submitted: boolean): boolean {
   return hasClip && !submitted;
 }
+
+/** Chrome's errors when a picked file can no longer be read (Android withdrew the page's access). */
+export function isUnreadableFileError(err: unknown): boolean {
+  const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
+  const message = err instanceof Error ? err.message : typeof err === "object" && err && "message" in err ? String((err as { message: unknown }).message) : "";
+  return name === "NotReadableError" || name === "NotFoundError" || /could not be read|permission problems/i.test(message);
+}
+
+/**
+ * Android can withdraw a page's access to a picked file later (the tester switches to
+ * Self, a wallet or the recorder; the clip came from Google Photos or a cloud copy).
+ * Chrome then throws NotReadableError. Reading the bytes once, right after the pick,
+ * and uploading that in-memory copy avoids it.
+ */
+export function clipReadErrorMessage(err: unknown): string {
+  if (isUnreadableFileError(err)) {
+    return "Your phone stopped this page from reading the video. Pick the recording again from Files or Gallery. Use a copy saved on the phone, not one still in Google Photos or the cloud, and keep this tab open while it uploads.";
+  }
+  return "This video could not be read. Pick the recording again.";
+}
